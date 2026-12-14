@@ -59,13 +59,17 @@ const LoginForm = () => {
     setIsSubmitting(true);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
 
       if (error) {
         setSigninError(error.message);
+      }
+
+      if (data.session) {
+        router.replace("/(tabs)");
       }
     } catch (error) {
       setSigninError(
