@@ -2,6 +2,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import TaskForm from "../../../features/tasks/components/TaskForm";
 import useTaskForm from "../../../features/tasks/hooks/useTaskForm";
 import useCurrentUserId from "../../../hooks/useCurrentUserId";
+import { supabase } from "../../../lib/supabase";
 
 const Add = () => {
   const currentUserId = useCurrentUserId();
@@ -15,7 +16,14 @@ const Add = () => {
     );
   }
   const handleSave = async (data: any) => {
-    console.log("New task:", data);
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    console.log("Authenticated UUID:", user?.id);
+    console.log("Auth error:", error);
+    console.log("Current user UUID:", currentUserId);
 
     addTask.mutate({
       ...data,

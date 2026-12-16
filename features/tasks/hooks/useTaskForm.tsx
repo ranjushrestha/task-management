@@ -7,6 +7,12 @@ const useTaskForm = (currentUserId: string) => {
 
   return useMutation({
     mutationFn: async (task: Task) => {
+      const { data: sessionData, error: sessionError } =
+        await supabase.auth.getSession();
+
+      console.log("Session user:", sessionData.session?.user.id);
+      console.log("Session error:", sessionError);
+      console.log("Access token exists:", !!sessionData.session?.access_token);
       const { data, error } = await supabase
         .from("tasks")
         .insert({
@@ -18,13 +24,14 @@ const useTaskForm = (currentUserId: string) => {
           category: task.category,
           due_date: task.due_date,
           estimated_hours: task.estimated_hours,
-          completed_at: task.completed_at,
-          reminder_at: task.reminder_at,
         })
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        console.log("Supabase insert error:", error);
+        throw error;
+      }
 
       return data;
     },
