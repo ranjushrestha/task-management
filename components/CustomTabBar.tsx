@@ -58,7 +58,10 @@ const CustomTabBar = ({ state }: any) => {
 
         {/* Center Add button */}
         <View style={styles.tab}>
-          <Pressable style={styles.addButton}>
+          <Pressable
+            style={styles.addButton}
+            onPress={() => router.push("/tasks/add")}
+          >
             <Ionicons name="add" size={30} color="#fff" />
           </Pressable>
         </View>
