@@ -8,13 +8,13 @@ export interface Task {
   id: string;
   user_id: string;
   title: string;
-  description: string | null;
+  description?: string | null;
   priority: TaskPriority;
   status: TaskStatus;
   category: TaskCategory;
-  due_date: string | null;
-  reminder_at: string | null;
-  estimated_hours: number | null;
+  due_date?: string | null;
+  reminder_at?: string | null;
+  estimated_hours?: number | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;

@@ -1,9 +1,26 @@
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import TaskForm from "../../../features/tasks/components/TaskForm";
+import useTaskForm from "../../../features/tasks/hooks/useTaskForm";
+import useCurrentUserId from "../../../hooks/useCurrentUserId";
 
 const Add = () => {
+  const currentUserId = useCurrentUserId();
+  const addTask = useTaskForm(currentUserId ?? "");
+
+  if (!currentUserId) {
+    return (
+      <View className="flex-1 items-center justify-center">
+        <ActivityIndicator size="large" color="#D54215" />
+      </View>
+    );
+  }
   const handleSave = async (data: any) => {
     console.log("New task:", data);
+
+    addTask.mutate({
+      ...data,
+      user_id: currentUserId,
+    });
   };
 
   return (
