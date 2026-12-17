@@ -1,13 +1,13 @@
 import { StyleSheet, Text, View } from "react-native";
 
-const history = () => {
+const TaskScreen = () => {
   return (
     <View>
-      <Text>history</Text>
+      <Text>ooooooo</Text>
     </View>
   );
 };
 
-export default history;
+export default TaskScreen;
 
 const styles = StyleSheet.create({});

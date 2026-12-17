@@ -1,25 +1,26 @@
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker, {
-    DateTimePickerEvent,
+  DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
 import { useState } from "react";
 
 import {
-    ActivityIndicator,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 
 import { taskSchema } from "../schema/taskSchema";
 import type {
-    CreateTaskInput,
-    TaskCategory,
-    TaskPriority,
-    TaskStatus,
+  CreateTaskInput,
+  TaskCategory,
+  TaskPriority,
+  TaskStatus,
 } from "../types/task.types";
 
 type TaskFormProps = {
@@ -28,12 +29,44 @@ type TaskFormProps = {
 
 type PickerType = "dueDate" | "reminderDate" | "reminderTime" | null;
 
+// Today's date at midnight
+const getStartOfToday = () => {
+  const today = new Date();
+
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate());
+};
+
+// Check whether a date is before today
+const isPastDate = (date: Date) => {
+  const selectedDate = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+
+  return selectedDate < getStartOfToday();
+};
+
+// Suggested reminder time: approximately 5 minutes from now
+const getDefaultReminderDate = () => {
+  const date = new Date();
+
+  date.setMinutes(date.getMinutes() + 5);
+  date.setSeconds(0, 0);
+  date.setMinutes(Math.ceil(date.getMinutes() / 5) * 5);
+
+  return date;
+};
+
 const TaskForm = ({ onSave }: TaskFormProps) => {
   // Form fields
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+
+  // Optional values: null means the user has not selected anything
   const [dueDate, setDueDate] = useState<Date | null>(null);
   const [reminderAt, setReminderAt] = useState<Date | null>(null);
+
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [category, setCategory] = useState<TaskCategory>("personal");
@@ -44,34 +77,97 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
+  // Picker defaults. These are NOT saved unless the user selects something.
+  const [defaultDueDate] = useState(() => new Date());
+  const [defaultReminder] = useState(() => getDefaultReminderDate());
+
+  // Values passed to the date/time pickers
+  const displayedDueDate = dueDate ?? defaultDueDate;
+  const displayedReminder = reminderAt ?? defaultReminder;
+
+  const openPicker = (picker: PickerType) => {
+    setActivePicker(picker);
+  };
+
+  // Handle date and time picker changes
   const handleDateChange = (
     event: DateTimePickerEvent,
     selectedDate?: Date,
   ) => {
     const picker = activePicker;
-    setActivePicker(null);
 
-    if (event.type === "dismissed" || !selectedDate) return;
-
-    if (picker === "dueDate") {
-      setDueDate(selectedDate);
+    if (event.type === "dismissed" || !selectedDate || !picker) {
+      setActivePicker(null);
+      return;
     }
 
-    if (picker === "reminderDate") {
-      const updatedReminder = new Date(reminderAt ?? selectedDate);
+    setActivePicker(null);
 
+    // Due date
+    if (picker === "dueDate") {
+      if (isPastDate(selectedDate)) {
+        Alert.alert("Invalid due date", "Due date cannot be before today.");
+        return;
+      }
+
+      setDueDate(selectedDate);
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.due_date;
+        return next;
+      });
+
+      return;
+    }
+
+    // Reminder date
+    if (picker === "reminderDate") {
+      const updatedReminder = new Date(displayedReminder);
+
+      // Change only the date
       updatedReminder.setFullYear(
         selectedDate.getFullYear(),
         selectedDate.getMonth(),
         selectedDate.getDate(),
       );
 
+      if (isPastDate(updatedReminder)) {
+        Alert.alert(
+          "Invalid reminder",
+          "Reminder date cannot be before today.",
+        );
+        return;
+      }
+
+      // If the suggested time has already passed today,
+      // use a new suggested future time
+      if (updatedReminder.getTime() <= Date.now()) {
+        const newDefaultTime = getDefaultReminderDate();
+
+        updatedReminder.setHours(
+          newDefaultTime.getHours(),
+          newDefaultTime.getMinutes(),
+          0,
+          0,
+        );
+      }
+
       setReminderAt(updatedReminder);
+
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.reminder_at;
+        return next;
+      });
+
+      return;
     }
 
+    // Reminder time
     if (picker === "reminderTime") {
-      const updatedReminder = new Date(reminderAt ?? new Date());
+      const updatedReminder = new Date(displayedReminder);
 
+      // Change only the time
       updatedReminder.setHours(
         selectedDate.getHours(),
         selectedDate.getMinutes(),
@@ -79,12 +175,77 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         0,
       );
 
+      if (updatedReminder.getTime() <= Date.now()) {
+        Alert.alert("Invalid reminder", "Reminder time must be in the future.");
+        return;
+      }
+
       setReminderAt(updatedReminder);
+
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.reminder_at;
+        return next;
+      });
     }
   };
 
+  // Clear optional due date
+  const clearDueDate = () => {
+    setDueDate(null);
+
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.due_date;
+      return next;
+    });
+  };
+
+  // Clear optional reminder
+  const clearReminder = () => {
+    setReminderAt(null);
+
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.reminder_at;
+      return next;
+    });
+  };
+
+  // Format date
+  const formatDate = (date: Date) =>
+    date.toLocaleDateString([], {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+
+  // Format time
+  const formatTime = (date: Date) =>
+    date.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+  // Save task
   const handleSave = async () => {
     setErrors({});
+
+    // Validate reminder only if selected
+    if (reminderAt && reminderAt.getTime() <= Date.now()) {
+      setErrors({
+        reminder_at: "Reminder must be set to a future date and time.",
+      });
+      return;
+    }
+
+    // Validate due date only if selected
+    if (dueDate && isPastDate(dueDate)) {
+      setErrors({
+        due_date: "Due date cannot be before today.",
+      });
+      return;
+    }
 
     const estimatedValue =
       estimatedHours.trim() === "" ? null : Number(estimatedHours);
@@ -100,7 +261,6 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       estimated_hours: estimatedValue,
     };
 
-    // Validate form using Zod
     const result = taskSchema.safeParse(taskData);
 
     if (!result.success) {
@@ -128,19 +288,6 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
     } finally {
       setSaving(false);
     }
-  };
-
-  const formatDate = (date: Date | null) => {
-    return date ? date.toLocaleDateString() : "Select date";
-  };
-
-  const formatTime = (date: Date | null) => {
-    return date
-      ? date.toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "Select time";
   };
 
   return (
@@ -188,84 +335,120 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
 
         {/* Due Date */}
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Due Date</Text>
+          <View style={styles.labelRow}>
+            <Text style={styles.label}>Due Date</Text>
+            <Text style={styles.optionalText}>Optional</Text>
+          </View>
 
           <View style={styles.dateRow}>
             <Pressable
-              style={[styles.dateButton, styles.flexButton]}
-              onPress={() => setActivePicker("dueDate")}
+              style={styles.dateButton}
+              onPress={() => openPicker("dueDate")}
             >
-              <Text style={styles.dateText}>{formatDate(dueDate)}</Text>
+              <Ionicons name="calendar-outline" size={20} color="#777777" />
 
-              <Ionicons name="calendar-outline" size={20} color="gray" />
+              <Text
+                style={[styles.dateText, !dueDate && styles.placeholderText]}
+              >
+                {dueDate ? formatDate(dueDate) : "Choose due date"}
+              </Text>
             </Pressable>
 
             {dueDate && (
-              <Pressable
-                style={styles.clearButton}
-                onPress={() => setDueDate(null)}
-              >
-                <Ionicons name="close-circle" size={22} color="gray" />
+              <Pressable style={styles.clearButton} onPress={clearDueDate}>
+                <Ionicons name="close-circle" size={21} color="#888888" />
               </Pressable>
             )}
           </View>
+
+          {errors.due_date && (
+            <Text style={styles.errorText}>{errors.due_date}</Text>
+          )}
         </View>
 
         {/* Reminder */}
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Reminder</Text>
+          <View style={styles.labelRow}>
+            <Text style={styles.label}>Reminder</Text>
+            <Text style={styles.optionalText}>Optional</Text>
+          </View>
 
           <View style={styles.dateRow}>
+            {/* Reminder Date */}
             <Pressable
               style={[styles.dateButton, styles.flexButton]}
-              onPress={() => setActivePicker("reminderDate")}
+              onPress={() => openPicker("reminderDate")}
             >
-              <Text style={styles.dateText}>
-                {reminderAt
-                  ? reminderAt.toLocaleDateString()
-                  : "Select reminder date"}
-              </Text>
+              <Ionicons name="calendar-outline" size={20} color="#777777" />
 
-              <Ionicons name="calendar-outline" size={20} color="gray" />
+              <Text
+                style={[styles.dateText, !reminderAt && styles.placeholderText]}
+              >
+                {reminderAt ? formatDate(reminderAt) : "Choose date"}
+              </Text>
+            </Pressable>
+
+            {/* Reminder Time */}
+            <Pressable
+              style={[styles.dateButton, styles.flexButton]}
+              onPress={() => openPicker("reminderTime")}
+            >
+              <Ionicons name="time-outline" size={20} color="#777777" />
+
+              <Text
+                style={[styles.dateText, !reminderAt && styles.placeholderText]}
+              >
+                {reminderAt ? formatTime(reminderAt) : "Choose time"}
+              </Text>
             </Pressable>
           </View>
 
           {reminderAt && (
-            <View style={styles.dateRow}>
-              <Pressable
-                style={[styles.dateButton, styles.flexButton]}
-                onPress={() => setActivePicker("reminderTime")}
-              >
-                <Text style={styles.dateText}>{formatTime(reminderAt)}</Text>
-
-                <Ionicons name="time-outline" size={20} color="gray" />
-              </Pressable>
-
-              <Pressable
-                style={styles.clearButton}
-                onPress={() => setReminderAt(null)}
-              >
-                <Ionicons name="close-circle" size={22} color="gray" />
-              </Pressable>
-            </View>
+            <Pressable
+              style={styles.removeReminderButton}
+              onPress={clearReminder}
+            >
+              <Ionicons name="close-circle-outline" size={16} color="#777777" />
+              <Text style={styles.removeReminderText}>Remove reminder</Text>
+            </Pressable>
           )}
 
-          <Text style={styles.helperText}>
-            Optional. Choose a date and time.
-          </Text>
+          {errors.reminder_at && (
+            <Text style={styles.errorText}>{errors.reminder_at}</Text>
+          )}
         </View>
 
-        {/* Date and Time Pickers */}
-        {activePicker !== null && (
+        {/* Date Picker */}
+        {activePicker === "dueDate" && (
           <DateTimePicker
-            value={
-              activePicker === "dueDate"
-                ? (dueDate ?? new Date())
-                : activePicker === "reminderDate"
-                  ? (reminderAt ?? new Date())
-                  : (reminderAt ?? new Date())
-            }
-            mode={activePicker === "reminderTime" ? "time" : "date"}
+            key="due-date-picker"
+            value={displayedDueDate}
+            mode="date"
+            display="default"
+            minimumDate={getStartOfToday()}
+            onChange={handleDateChange}
+          />
+        )}
+
+        {/* Reminder Date Picker */}
+        {activePicker === "reminderDate" && (
+          <DateTimePicker
+            key="reminder-date-picker"
+            value={displayedReminder}
+            mode="date"
+            display="default"
+            minimumDate={getStartOfToday()}
+            onChange={handleDateChange}
+          />
+        )}
+
+        {/* Reminder Time Picker */}
+        {activePicker === "reminderTime" && (
+          <DateTimePicker
+            key="reminder-time-picker"
+            value={displayedReminder}
+            mode="time"
+            display="default"
             onChange={handleDateChange}
           />
         )}
@@ -421,6 +604,18 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
 
+  labelRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+
+  optionalText: {
+    fontSize: 12,
+    color: "#9CA3AF",
+    marginBottom: 8,
+  },
+
   input: {
     borderWidth: 1,
     borderColor: "#E5E7EB",
@@ -439,18 +634,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginBottom: 8,
   },
 
   dateButton: {
-    height: 48,
+    minHeight: 48,
+    flex: 1,
     borderWidth: 1,
     borderColor: "#E5E7EB",
     borderRadius: 8,
     paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 8,
   },
 
   flexButton: {
@@ -458,12 +653,30 @@ const styles = StyleSheet.create({
   },
 
   dateText: {
-    fontSize: 14,
+    flex: 1,
+    fontSize: 13,
     color: "#34383B",
   },
 
+  placeholderText: {
+    color: "#9CA3AF",
+  },
+
   clearButton: {
-    padding: 8,
+    padding: 4,
+  },
+
+  removeReminderButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    alignSelf: "flex-start",
+    marginTop: 8,
+  },
+
+  removeReminderText: {
+    fontSize: 12,
+    color: "#777777",
   },
 
   optionContainer: {

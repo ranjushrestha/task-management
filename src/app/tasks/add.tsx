@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import TaskForm from "../../../features/tasks/components/TaskForm";
 import useTaskForm from "../../../features/tasks/hooks/useTaskForm";
@@ -25,10 +26,17 @@ const Add = () => {
     console.log("Auth error:", error);
     console.log("Current user UUID:", currentUserId);
 
-    addTask.mutate({
-      ...data,
-      user_id: currentUserId,
-    });
+    addTask.mutate(
+      {
+        ...data,
+        user_id: currentUserId,
+      },
+      {
+        onSuccess: () => {
+          router.push("/(tabs)/task");
+        },
+      },
+    );
   };
 
   return (

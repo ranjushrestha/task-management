@@ -23,6 +23,7 @@ const useTaskForm = (currentUserId: string) => {
           status: task.status,
           category: task.category,
           due_date: task.due_date,
+          reminder_at: task.reminder_at,
           estimated_hours: task.estimated_hours,
         })
         .select()

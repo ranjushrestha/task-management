@@ -24,6 +24,8 @@ const CustomTabBar = ({ state }: any) => {
             ? "Progress"
             : "Profile";
 
+    console.log(label);
+
     return (
       <Pressable
         key={route.key}
