@@ -1,40 +1,66 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabase";
-import { Task } from "../types/task.types";
+import type { CreateTaskInput } from "../types/task.types";
 
 const useTaskForm = (currentUserId: string) => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (task: Task) => {
-      const { data: sessionData, error: sessionError } =
-        await supabase.auth.getSession();
+    mutationFn: async (task: CreateTaskInput) => {
+      console.log("========== TASK SAVE START ==========");
+      console.log("Complete task payload:", task);
+      console.log("Current user ID:", currentUserId);
 
-      console.log("Session user:", sessionData.session?.user.id);
-      console.log("Session error:", sessionError);
-      console.log("Access token exists:", !!sessionData.session?.access_token);
-      const { data, error } = await supabase
+      const { subtasks, ...taskFields } = task;
+
+      console.log("Subtasks received:", subtasks);
+      console.log("Subtask count:", subtasks?.length);
+
+      // 1. Insert main task
+      const { data: createdTask, error: taskError } = await supabase
         .from("tasks")
         .insert({
           user_id: currentUserId,
-          title: task.title,
-          description: task.description,
-          priority: task.priority,
-          status: task.status,
-          category: task.category,
-          due_date: task.due_date,
-          reminder_at: task.reminder_at,
-          estimated_hours: task.estimated_hours,
+          ...taskFields,
         })
         .select()
         .single();
 
-      if (error) {
-        console.log("Supabase insert error:", error);
-        throw error;
+      console.log("Created task:", createdTask);
+      console.log("Task insert error:", taskError);
+
+      if (taskError) {
+        throw taskError;
       }
 
-      return data;
+      // 2. Insert subtasks
+      if (subtasks && subtasks.length > 0) {
+        const subtaskRows = subtasks.map((title) => ({
+          task_id: createdTask.id,
+          title,
+          is_completed: false,
+        }));
+
+        console.log("Rows being inserted:", subtaskRows);
+
+        const { data: insertedSubtasks, error: subtaskError } = await supabase
+          .from("subtasks")
+          .insert(subtaskRows)
+          .select();
+
+        console.log("Inserted subtasks:", insertedSubtasks);
+        console.log("Subtask insert error:", subtaskError);
+
+        if (subtaskError) {
+          throw subtaskError;
+        }
+      } else {
+        console.log("NO SUBTASKS TO INSERT");
+      }
+
+      console.log("========== TASK SAVE COMPLETE ==========");
+
+      return createdTask;
     },
 
     onSuccess: () => {

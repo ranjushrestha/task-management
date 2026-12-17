@@ -4,8 +4,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
-  index: "home",
-  history: "checkbox-outline",
+  index: "home-outline",
+  task: "checkbox-outline",
   progress: "stats-chart-outline",
   profile: "person-outline",
 };
@@ -15,16 +15,15 @@ const CustomTabBar = ({ state }: any) => {
 
   const renderTab = (route: any, index: number) => {
     const focused = state.index === index;
-    const label =
-      route.name === "index"
-        ? "Home"
-        : route.name === "history"
-          ? "Tasks"
-          : route.name === "progress"
-            ? "Progress"
-            : "Profile";
 
-    console.log(label);
+    const labels: Record<string, string> = {
+      index: "Home",
+      task: "Tasks",
+      progress: "Progress",
+      profile: "Profile",
+    };
+
+    const label = labels[route.name];
 
     return (
       <Pressable
