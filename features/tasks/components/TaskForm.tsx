@@ -29,6 +29,16 @@ type TaskFormProps = {
 
 type PickerType = "dueDate" | "reminderDate" | "reminderTime" | null;
 
+const getDefaultReminderDate = () => {
+  const date = new Date();
+
+  date.setMinutes(date.getMinutes() + 5);
+  date.setSeconds(0, 0);
+  date.setMinutes(Math.ceil(date.getMinutes() / 5) * 5);
+
+  return date;
+};
+
 const getStartOfToday = () => {
   const today = new Date();
   return new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -42,16 +52,6 @@ const isPastDate = (date: Date) => {
   );
 
   return selectedDate < getStartOfToday();
-};
-
-const getDefaultReminderDate = () => {
-  const date = new Date();
-
-  date.setMinutes(date.getMinutes() + 5);
-  date.setSeconds(0, 0);
-  date.setMinutes(Math.ceil(date.getMinutes() / 5) * 5);
-
-  return date;
 };
 
 const TaskForm = ({ onSave }: TaskFormProps) => {
@@ -136,25 +136,12 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
     // DUE DATE
     // -------------------------
     if (picker === "dueDate") {
-      if (isPastDate(selectedDate)) {
-        Alert.alert("Invalid due date", "Due date cannot be before today.");
-        return;
-      }
-
+      // Due dates can be in the past.
+      // This allows overdue tasks to be created or edited.
       setDueDate(selectedDate);
       clearFieldError("due_date");
 
-      // Check whether the existing reminder is now after the due date
-      if (reminderAt && reminderAt.getTime() > selectedDate.getTime()) {
-        setReminderAt(null);
-        clearFieldError("reminder_at");
-
-        Alert.alert(
-          "Reminder removed",
-          "Your new due date is earlier than your existing reminder. Please set a new reminder.",
-        );
-      }
-
+      // Do not change or clear the reminder.
       return;
     }
 
@@ -170,37 +157,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         selectedDate.getDate(),
       );
 
-      if (isPastDate(updatedReminder)) {
-        Alert.alert(
-          "Invalid reminder",
-          "Reminder date cannot be before today.",
-        );
-        return;
-      }
-
-      // If selected reminder date is after due date, reject
-      if (
-        dueDate &&
-        new Date(
-          updatedReminder.getFullYear(),
-          updatedReminder.getMonth(),
-          updatedReminder.getDate(),
-        ).getTime() >
-          new Date(
-            dueDate.getFullYear(),
-            dueDate.getMonth(),
-            dueDate.getDate(),
-          ).getTime()
-      ) {
-        Alert.alert(
-          "Invalid reminder",
-          "Reminder date cannot be after the due date.",
-        );
-        return;
-      }
-
-      // If the selected date makes the reminder time past,
-      // suggest a future time.
+      // Reminder must be in the future.
       if (updatedReminder.getTime() <= Date.now()) {
         const newDefaultTime = getDefaultReminderDate();
 
@@ -212,11 +169,10 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         );
       }
 
-      // Check exact timestamp against due date
-      if (dueDate && updatedReminder.getTime() > dueDate.getTime()) {
+      if (updatedReminder.getTime() <= Date.now()) {
         Alert.alert(
-          "Invalid reminder time",
-          "Reminder must be scheduled on or before the due date and time.",
+          "Invalid reminder",
+          "Please choose a future reminder date.",
         );
         return;
       }
@@ -245,15 +201,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         return;
       }
 
-      // Reminder cannot be later than due date
-      if (dueDate && updatedReminder.getTime() > dueDate.getTime()) {
-        Alert.alert(
-          "Invalid reminder",
-          "Reminder cannot be scheduled after the due date.",
-        );
-        return;
-      }
-
+      // Reminder can be after the due date.
       setReminderAt(updatedReminder);
       clearFieldError("reminder_at");
     }
@@ -290,24 +238,11 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
   const handleSave = async () => {
     setErrors({});
 
+    // Only validate the reminder.
+    // Due dates can be in the past.
     if (reminderAt && reminderAt.getTime() <= Date.now()) {
       setErrors({
         reminder_at: "Reminder must be set to a future date and time.",
-      });
-      return;
-    }
-
-    if (dueDate && isPastDate(dueDate)) {
-      setErrors({
-        due_date: "Due date cannot be before today.",
-      });
-      return;
-    }
-
-    // Check reminder against due date
-    if (dueDate && reminderAt && reminderAt.getTime() > dueDate.getTime()) {
-      setErrors({
-        reminder_at: "Reminder cannot be scheduled after the due date.",
       });
       return;
     }
@@ -494,6 +429,15 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
             )}
           </View>
 
+          {dueDate && isPastDate(dueDate) && (
+            <View style={styles.warningContainer}>
+              <Ionicons name="alert-circle-outline" size={16} color="#B7791F" />
+              <Text style={styles.warningText}>
+                This date is in the past—it will appear as overdue.
+              </Text>
+            </View>
+          )}
+
           {errors.due_date && (
             <Text style={styles.errorText}>{errors.due_date}</Text>
           )}
@@ -556,7 +500,6 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
             value={displayedDueDate}
             mode="date"
             display="default"
-            minimumDate={getStartOfToday()}
             onChange={handleDateChange}
           />
         )}
@@ -564,10 +507,10 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         {/* Reminder Date Picker */}
         {activePicker === "reminderDate" && (
           <DateTimePicker
+            key="reminder-date-picker"
             mode="date"
-            value={reminderAt ?? new Date()}
+            value={displayedReminder}
             minimumDate={new Date()}
-            maximumDate={dueDate ?? undefined}
             onChange={handleDateChange}
           />
         )}
@@ -579,7 +522,6 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
             value={displayedReminder}
             mode="time"
             display="default"
-            maximumDate={dueDate ?? undefined}
             onChange={handleDateChange}
           />
         )}
@@ -919,5 +861,22 @@ const styles = StyleSheet.create({
 
   disabledButton: {
     opacity: 0.6,
+  },
+  warningContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 8,
+    padding: 10,
+    backgroundColor: "#FFFBEB",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+
+  warningText: {
+    flex: 1,
+    fontSize: 12,
+    color: "#92400E",
   },
 });

@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabase";
+import type { Task } from "../types/task.types";
 
 const useTasks = (currentUserId: string) => {
   return useQuery({
     queryKey: ["tasks", "list", currentUserId],
 
-    queryFn: async () => {
+    queryFn: async (): Promise<Task[]> => {
       const { data, error } = await supabase
         .from("tasks")
         .select("*")
@@ -15,17 +16,7 @@ const useTasks = (currentUserId: string) => {
         throw error;
       }
 
-      return (data ?? []).map((row) => ({
-        id: row.id,
-        title: row.title,
-        description: row.description,
-        priority: row.priority,
-        status: row.status,
-        category: row.category,
-        due_date: row.due_date,
-        reminder_at: row.reminder_at,
-        estimated_hours: row.estimated_hours,
-      }));
+      return (data ?? []) as Task[];
     },
 
     enabled: !!currentUserId,

@@ -24,17 +24,19 @@ const TaskCard = ({
   title,
   description,
   estimated_hours,
+  priority = "low",
+  status = "todo",
+  category,
   due_date,
-  reminder_at,
   assignees = [],
   onPress,
 }: TaskCardProps) => {
   const formatTime = (date?: string | null) => {
-    if (!date) return "No due time";
+    if (!date) return null;
 
     const parsedDate = new Date(date);
 
-    if (isNaN(parsedDate.getTime())) return "No due time";
+    if (isNaN(parsedDate.getTime())) return null;
 
     return parsedDate.toLocaleTimeString([], {
       hour: "2-digit",
@@ -47,12 +49,18 @@ const TaskCard = ({
     if (!date) return "No due date";
 
     const taskDate = new Date(date);
-    const today = new Date();
-
     if (isNaN(taskDate.getTime())) return "No due date";
+
+    const today = new Date();
+    const tomorrow = new Date();
+    tomorrow.setDate(today.getDate() + 1);
 
     if (taskDate.toDateString() === today.toDateString()) {
       return "Today";
+    }
+
+    if (taskDate.toDateString() === tomorrow.toDateString()) {
+      return "Tomorrow";
     }
 
     return taskDate.toLocaleDateString([], {
@@ -63,19 +71,40 @@ const TaskCard = ({
 
   const formatDuration = (hours?: number | null) => {
     if (hours == null) return "Not estimated";
-
     if (hours === 0) return "0h";
-
     if (hours < 1) return `${Math.round(hours * 60)}m`;
-
     return `${hours}h`;
   };
 
+  const priorityColors: Record<string, { bg: string; text: string }> = {
+    low: { bg: "#E7F4EC", text: "#39845A" },
+    medium: { bg: "#FFF3D9", text: "#AD7B21" },
+    high: { bg: "#FCE8E6", text: "#C75A50" },
+    critical: { bg: "#F8DDE0", text: "#A83245" },
+  };
+
+  const statusLabels: Record<string, string> = {
+    todo: "To Do",
+    in_progress: "In Progress",
+    completed: "Completed",
+  };
+
+  const priorityStyle = priorityColors[priority] ?? priorityColors.low;
+
   return (
-    <Pressable style={styles.card} onPress={onPress}>
-      {/* Top section */}
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && styles.pressedCard]}
+      onPress={onPress}
+    >
+      {/* Top row */}
       <View style={styles.topRow}>
-        <Text style={styles.dueTime}>{formatTime(due_date)}</Text>
+        <View
+          style={[styles.priorityBadge, { backgroundColor: priorityStyle.bg }]}
+        >
+          <Text style={[styles.priorityText, { color: priorityStyle.text }]}>
+            {priority.charAt(0).toUpperCase() + priority.slice(1)}
+          </Text>
+        </View>
 
         <View style={styles.avatars}>
           {assignees.slice(0, 3).map((person) => (
@@ -103,39 +132,51 @@ const TaskCard = ({
 
       {/* Task information */}
       <View style={styles.info}>
-        <Text style={styles.title} numberOfLines={1}>
+        <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>
 
         {!!description && (
-          <Text style={styles.description} numberOfLines={1}>
+          <Text style={styles.description} numberOfLines={2}>
             {description}
           </Text>
         )}
       </View>
 
-      {/* Bottom section */}
-      <View style={styles.bottomRow}>
-        <View style={styles.badges}>
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateText}>{formatDay(due_date)}</Text>
-          </View>
-
-          <View style={styles.durationBadge}>
-            <Text style={styles.durationText}>
-              {formatDuration(estimated_hours)}
+      {/* Category and status */}
+      <View style={styles.labelRow}>
+        {!!category && (
+          <View style={styles.categoryBadge}>
+            <Text style={styles.categoryText}>
+              {category.charAt(0).toUpperCase() + category.slice(1)}
             </Text>
           </View>
+        )}
+
+        <View style={styles.statusBadge}>
+          <Text style={styles.statusText}>
+            {statusLabels[status] ?? status}
+          </Text>
+        </View>
+      </View>
+
+      {/* Bottom row */}
+      <View style={styles.bottomRow}>
+        <View style={styles.dueInfo}>
+          <Ionicons name="calendar-outline" size={14} color="#777687" />
+          <Text style={styles.dateText}>{formatDay(due_date)}</Text>
+
+          {formatTime(due_date) && (
+            <Text style={styles.timeText}>{formatTime(due_date)}</Text>
+          )}
         </View>
 
-        <Pressable style={styles.arrowButton} onPress={onPress}>
-          <Ionicons
-            name="arrow-up"
-            size={20}
-            color="#FFFFFF"
-            style={{ transform: [{ rotate: "45deg" }] }}
-          />
-        </Pressable>
+        <View style={styles.durationBadge}>
+          <Ionicons name="time-outline" size={13} color="#777687" />
+          <Text style={styles.durationText}>
+            {formatDuration(estimated_hours)}
+          </Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -146,11 +187,16 @@ export default TaskCard;
 const styles = StyleSheet.create({
   card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 24,
-    padding: 16,
-    margin: 14,
-    minHeight: 195,
+    borderRadius: 20,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: "#EEEDF3",
+    minHeight: 175,
     justifyContent: "space-between",
+  },
+
+  pressedCard: {
+    opacity: 0.85,
   },
 
   topRow: {
@@ -159,10 +205,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  dueTime: {
+  priorityBadge: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+
+  priorityText: {
     fontSize: 11,
-    color: "#777777",
-    fontWeight: "500",
+    fontWeight: "700",
   },
 
   avatars: {
@@ -171,13 +222,13 @@ const styles = StyleSheet.create({
   },
 
   avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 29,
+    height: 29,
+    borderRadius: 15,
     backgroundColor: "#D9D9D9",
     borderWidth: 2,
     borderColor: "#FFFFFF",
-    marginLeft: -9,
+    marginLeft: -8,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -189,90 +240,117 @@ const styles = StyleSheet.create({
   },
 
   avatarInitial: {
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: "600",
     color: "#555555",
   },
 
   moreAvatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "#D9AD76",
+    width: 29,
+    height: 29,
+    borderRadius: 15,
+    backgroundColor: "#6269C5",
     alignItems: "center",
     justifyContent: "center",
-    marginLeft: -9,
+    marginLeft: -8,
     borderWidth: 2,
     borderColor: "#FFFFFF",
   },
 
   moreText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "600",
     color: "#FFFFFF",
   },
 
   info: {
-    marginTop: 8,
+    marginTop: 13,
   },
 
   title: {
-    fontSize: 21,
-    fontWeight: "600",
-    color: "#222222",
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#29283B",
   },
 
   description: {
-    fontSize: 13,
-    color: "#777777",
-    marginTop: 4,
+    fontSize: 12,
+    color: "#898898",
+    marginTop: 5,
+    lineHeight: 18,
+  },
+
+  labelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 12,
+  },
+
+  categoryBadge: {
+    backgroundColor: "#EFEEF8",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 15,
+  },
+
+  categoryText: {
+    color: "#6269A8",
+    fontSize: 10,
+    fontWeight: "600",
+  },
+
+  statusBadge: {
+    backgroundColor: "#F1F1F4",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 15,
+  },
+
+  statusText: {
+    color: "#777687",
+    fontSize: 10,
+    fontWeight: "600",
   },
 
   bottomRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 18,
+    marginTop: 15,
   },
 
-  badges: {
+  dueInfo: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-  },
-
-  dateBadge: {
-    backgroundColor: "#222222",
-    paddingHorizontal: 19,
-    paddingVertical: 12,
-    borderRadius: 30,
+    gap: 5,
+    flexShrink: 1,
   },
 
   dateText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "500",
+    color: "#555464",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+
+  timeText: {
+    color: "#9998A5",
+    fontSize: 10,
   },
 
   durationBadge: {
-    backgroundColor: "#F0F0F0",
-    paddingHorizontal: 17,
-    paddingVertical: 12,
-    borderRadius: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#F3F2F7",
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 15,
   },
 
   durationText: {
-    color: "#555555",
-    fontSize: 12,
-    fontWeight: "500",
-  },
-
-  arrowButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: "#6269C5",
-    alignItems: "center",
-    justifyContent: "center",
+    color: "#777687",
+    fontSize: 10,
+    fontWeight: "600",
   },
 });

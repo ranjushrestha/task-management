@@ -3,14 +3,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 
 import useTaskDetails from "../../../../features/tasks/hooks/useTaskDetail";
@@ -24,6 +24,16 @@ const STATUS_OPTIONS: {
   { label: "In progress", value: "in_progress" },
   { label: "Completed", value: "completed" },
 ];
+
+const ACTION_LABELS: Record<string, string> = {
+  status_changed: "Changed task status",
+  subtask_added: "Added a subtask",
+  subtask_completed: "Completed a subtask",
+  subtask_reopened: "Reopened a subtask",
+  comment_added: "Added a comment",
+  comment_edited: "Edited a comment",
+  comment_deleted: "Deleted a comment",
+};
 
 const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -59,6 +69,7 @@ const TaskDetailsScreen = () => {
       <View style={styles.center}>
         <Ionicons name="alert-circle-outline" size={40} color="#E8362B" />
         <Text style={styles.errorText}>Could not load task.</Text>
+
         <Pressable onPress={() => router.back()}>
           <Text style={styles.backText}>Go back</Text>
         </Pressable>
@@ -66,7 +77,7 @@ const TaskDetailsScreen = () => {
     );
   }
 
-  const { task, subtasks, comments } = data;
+  const { task, subtasks, comments, activity } = data;
 
   const handleUpdateStatus = (status: TaskStatus) => {
     if (status === task.status || updateTaskStatus.isPending) {
@@ -193,11 +204,26 @@ const TaskDetailsScreen = () => {
 
   const formatDate = (date: string | null | undefined) => {
     if (!date) return "Not set";
-    return new Date(date).toLocaleString();
+
+    const parsedDate = new Date(date);
+
+    if (isNaN(parsedDate.getTime())) return "Not set";
+
+    return parsedDate.toLocaleString();
   };
 
   const formatStatus = (status: string) => {
     return status.replace(/_/g, " ");
+  };
+
+  const getActivityIcon = (action: string): keyof typeof Ionicons.glyphMap => {
+    if (action === "status_changed") return "sync-outline";
+
+    if (action.startsWith("subtask")) return "checkbox-outline";
+
+    if (action.startsWith("comment")) return "chatbubble-outline";
+
+    return "time-outline";
   };
 
   const completedSubtasks = subtasks.filter(
@@ -283,16 +309,10 @@ const TaskDetailsScreen = () => {
                   >
                     {isSelected && (
                       <Ionicons
-                        name={
-                          isSelected ? "checkmark-circle" : "ellipse-outline"
-                        }
+                        name="checkmark-circle"
                         size={16}
                         color={
-                          isSelected
-                            ? option.value === "completed"
-                              ? "#22A06B"
-                              : "#E8362B"
-                            : "#999"
+                          option.value === "completed" ? "#22A06B" : "#E8362B"
                         }
                       />
                     )}
@@ -313,13 +333,6 @@ const TaskDetailsScreen = () => {
                 );
               })}
             </View>
-
-            {/* {updateTaskStatus.isPending && (
-              <View style={styles.statusLoading}>
-                <ActivityIndicator size="small" color="#E8362B" />
-                <Text style={styles.statusLoadingText}>Updating status...</Text>
-              </View>
-            )} */}
           </View>
         </View>
 
@@ -339,22 +352,6 @@ const TaskDetailsScreen = () => {
             icon="calendar-outline"
             label="Due date"
             value={formatDate(task.due_date)}
-          />
-
-          <InfoRow
-            icon="notifications-outline"
-            label="Reminder"
-            value={formatDate(task.reminder_at)}
-          />
-
-          <InfoRow
-            icon="time-outline"
-            label="Estimated hours"
-            value={
-              task.estimated_hours != null
-                ? `${task.estimated_hours} hours`
-                : "Not set"
-            }
           />
 
           <InfoRow
@@ -457,6 +454,7 @@ const TaskDetailsScreen = () => {
         <View style={styles.card}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Comments</Text>
+
             <Text style={styles.countText}>
               {comments.length} {comments.length === 1 ? "comment" : "comments"}
             </Text>
@@ -583,6 +581,75 @@ const TaskDetailsScreen = () => {
             </Pressable>
           </View>
         </View>
+
+        {/* Activity History */}
+        <View style={styles.card}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Activity history</Text>
+
+            <Text style={styles.countText}>
+              {activity.length}{" "}
+              {activity.length === 1 ? "activity" : "activities"}
+            </Text>
+          </View>
+
+          {activity.length === 0 ? (
+            <Text style={styles.emptyText}>No activity recorded yet.</Text>
+          ) : (
+            activity.map((item, index) => {
+              const description = item.description ?? {};
+
+              const actionText =
+                ACTION_LABELS[item.action] ?? item.action.replace(/_/g, " ");
+
+              return (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.activityRow,
+                    index === activity.length - 1 && styles.lastActivityRow,
+                  ]}
+                >
+                  <View style={styles.activityIcon}>
+                    <Ionicons
+                      name={getActivityIcon(item.action)}
+                      size={17}
+                      color="#E8362B"
+                    />
+                  </View>
+
+                  <View style={styles.activityContent}>
+                    <Text style={styles.activityTitle}>{actionText}</Text>
+
+                    {item.action === "status_changed" && (
+                      <Text style={styles.activityDescription}>
+                        {String(description.old_status ?? "").replace(
+                          /_/g,
+                          " ",
+                        )}
+                        {" → "}
+                        {String(description.new_status ?? "").replace(
+                          /_/g,
+                          " ",
+                        )}
+                      </Text>
+                    )}
+
+                    {!!description.title && (
+                      <Text style={styles.activityDescription}>
+                        {String(description.title)}
+                      </Text>
+                    )}
+
+                    <Text style={styles.activityDate}>
+                      {formatDate(item.created_at)}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
       </ScrollView>
     </View>
   );
@@ -614,6 +681,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#F7F7F7",
+    paddingTop: 50,
   },
 
   center: {
@@ -644,12 +712,12 @@ const styles = StyleSheet.create({
   },
 
   header: {
-    height: 60,
+    height: 56,
     paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#fff",
+
     borderBottomWidth: 1,
     borderBottomColor: "#EEEEEE",
   },
@@ -786,18 +854,6 @@ const styles = StyleSheet.create({
   selectedStatusOptionText: {
     color: "#E8362B",
     fontWeight: "700",
-  },
-
-  statusLoading: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 12,
-  },
-
-  statusLoadingText: {
-    fontSize: 12,
-    color: "#777",
   },
 
   disabledButton: {
@@ -1016,5 +1072,52 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontSize: 13,
     fontWeight: "700",
+  },
+
+  // Activity history
+  activityRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F1F1",
+  },
+
+  lastActivityRow: {
+    borderBottomWidth: 0,
+  },
+
+  activityIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#FFF0EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  activityContent: {
+    flex: 1,
+  },
+
+  activityTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#333",
+    textTransform: "capitalize",
+  },
+
+  activityDescription: {
+    fontSize: 12,
+    color: "#777",
+    marginTop: 4,
+    textTransform: "capitalize",
+  },
+
+  activityDate: {
+    fontSize: 11,
+    color: "#999",
+    marginTop: 6,
   },
 });
