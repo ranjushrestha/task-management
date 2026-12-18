@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   ActivityIndicator,
@@ -10,6 +10,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 
@@ -69,6 +70,19 @@ const TaskScreen = () => {
   const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [filterModalVisible, setFilterModalVisible] = useState(false);
 
+  // Search state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  // Debounce search by 350ms
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim().toLowerCase());
+    }, 350);
+
+    return () => clearTimeout(timeout);
+  }, [searchQuery]);
+
   const currentUserId = useCurrentUserId();
 
   const {
@@ -96,6 +110,20 @@ const TaskScreen = () => {
     const today = getToday();
 
     const result = allTasks.filter((task) => {
+      // Search by title and description
+      if (debouncedSearch) {
+        const title = task.title?.toLowerCase() ?? "";
+        const description = task.description?.toLowerCase() ?? "";
+
+        const matchesSearch =
+          title.includes(debouncedSearch) ||
+          description.includes(debouncedSearch);
+
+        if (!matchesSearch) {
+          return false;
+        }
+      }
+
       // Status filter
       if (filters.status !== "all" && task.status !== filters.status) {
         return false;
@@ -175,7 +203,7 @@ const TaskScreen = () => {
     });
 
     return result;
-  }, [allTasks, filters, sortBy]);
+  }, [allTasks, filters, sortBy, debouncedSearch]);
 
   const openTask = (id: string) => {
     router.push({
@@ -241,6 +269,28 @@ const TaskScreen = () => {
             </View>
           )}
         </Pressable>
+      </View>
+
+      {/* Search */}
+      <View style={styles.searchContainer}>
+        <Ionicons name="search-outline" size={20} color="#9998A8" />
+
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search tasks by title or description..."
+          placeholderTextColor="#9998A8"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+        />
+
+        {searchQuery.length > 0 && (
+          <Pressable onPress={() => setSearchQuery("")} hitSlop={10}>
+            <Ionicons name="close-circle" size={19} color="#9998A8" />
+          </Pressable>
+        )}
       </View>
 
       {/* View switch */}
@@ -335,10 +385,11 @@ const TaskScreen = () => {
           showsVerticalScrollIndicator={false}
           refreshing={isRefetching}
           onRefresh={refetch}
+          keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => (
             <View style={styles.listTaskRow}>
               <View style={styles.completionIndicator}>
-                {/* <Ionicons
+                <Ionicons
                   name={
                     item.status === "completed"
                       ? "checkmark-circle"
@@ -346,7 +397,7 @@ const TaskScreen = () => {
                   }
                   size={23}
                   color={item.status === "completed" ? "#42A982" : "#B5B5C2"}
-                /> */}
+                />
               </View>
 
               <View style={styles.taskCardWrapper}>{renderTaskCard(item)}</View>
@@ -357,7 +408,9 @@ const TaskScreen = () => {
               <Ionicons name="clipboard-outline" size={38} color="#AAA9B8" />
               <Text style={styles.emptyTitle}>No tasks found</Text>
               <Text style={styles.emptySubtitle}>
-                Try changing your filters.
+                {debouncedSearch
+                  ? "Try a different search term."
+                  : "Try changing your filters."}
               </Text>
             </View>
           }
@@ -370,6 +423,7 @@ const TaskScreen = () => {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.kanbanContainer}
+          keyboardShouldPersistTaps="handled"
         >
           {KANBAN_COLUMNS.map((column) => {
             const columnTasks = filteredTasks.filter(
@@ -399,6 +453,7 @@ const TaskScreen = () => {
                   keyExtractor={(item) => item.id}
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={styles.columnTaskList}
+                  keyboardShouldPersistTaps="handled"
                   renderItem={({ item }) => (
                     <View style={styles.kanbanTaskCard}>
                       {renderTaskCard(item)}
@@ -598,6 +653,26 @@ const styles = StyleSheet.create({
     color: "#898898",
     fontSize: 13,
     marginTop: 4,
+  },
+
+  searchContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E8E6F0",
+    borderRadius: 13,
+    paddingHorizontal: 13,
+    height: 48,
+    marginBottom: 17,
+  },
+
+  searchInput: {
+    flex: 1,
+    height: "100%",
+    color: "#25243A",
+    fontSize: 13,
   },
 
   filterButton: {
