@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 
+import useTaskDelete from "../../../../features/tasks/hooks/useTaskDelete";
 import useTaskDetails from "../../../../features/tasks/hooks/useTaskDetail";
 import type { TaskStatus } from "../../../../features/tasks/types/task.types";
 
@@ -37,6 +38,8 @@ const ACTION_LABELS: Record<string, string> = {
 
 const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
+
+  const deleteTask = useTaskDelete();
 
   const {
     data,
@@ -79,6 +82,38 @@ const TaskDetailsScreen = () => {
 
   const { task, subtasks, comments, activity } = data;
 
+  // Delete task
+  const handleDeleteTask = () => {
+    Alert.alert(
+      "Delete task",
+      `Are you sure you want to delete "${task.title}"? This action cannot be undone.`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await deleteTask.mutateAsync(id);
+              router.replace("/(tabs)/task");
+            } catch (error) {
+              console.error("DELETE TASK ERROR:", error);
+
+              Alert.alert(
+                "Error",
+                "Could not delete the task. Please try again.",
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  // Update task status
   const handleUpdateStatus = (status: TaskStatus) => {
     if (status === task.status || updateTaskStatus.isPending) {
       return;
@@ -92,6 +127,7 @@ const TaskDetailsScreen = () => {
     });
   };
 
+  // Add subtask
   const handleAddSubtask = () => {
     const trimmedTitle = subtaskText.trim();
 
@@ -111,6 +147,7 @@ const TaskDetailsScreen = () => {
     });
   };
 
+  // Toggle subtask
   const handleToggleSubtask = (subtaskId: string, currentValue: boolean) => {
     toggleSubtask.mutate(
       {
@@ -126,6 +163,7 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // Add comment
   const handleAddComment = () => {
     const trimmedComment = commentText.trim();
 
@@ -145,16 +183,19 @@ const TaskDetailsScreen = () => {
     });
   };
 
+  // Start editing comment
   const handleStartEdit = (commentId: string, currentContent: string) => {
     setEditingCommentId(commentId);
     setEditingText(currentContent);
   };
 
+  // Cancel editing comment
   const handleCancelEdit = () => {
     setEditingCommentId(null);
     setEditingText("");
   };
 
+  // Save edited comment
   const handleSaveEdit = (commentId: string) => {
     const trimmedContent = editingText.trim();
 
@@ -180,6 +221,7 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // Delete comment
   const handleDeleteComment = (commentId: string) => {
     Alert.alert(
       "Delete comment",
@@ -202,6 +244,7 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // Format date
   const formatDate = (date: string | null | undefined) => {
     if (!date) return "Not set";
 
@@ -212,15 +255,15 @@ const TaskDetailsScreen = () => {
     return parsedDate.toLocaleString();
   };
 
+  // Format status
   const formatStatus = (status: string) => {
     return status.replace(/_/g, " ");
   };
 
+  // Activity icon
   const getActivityIcon = (action: string): keyof typeof Ionicons.glyphMap => {
     if (action === "status_changed") return "sync-outline";
-
     if (action.startsWith("subtask")) return "checkbox-outline";
-
     if (action.startsWith("comment")) return "chatbubble-outline";
 
     return "time-outline";
@@ -242,7 +285,27 @@ const TaskDetailsScreen = () => {
 
         <Text style={styles.headerTitle}>Task details</Text>
 
-        <View style={{ width: 40 }} />
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => router.push(`/tasks/${id}/edit`)}
+            style={styles.editButton}
+          >
+            <Ionicons name="create-outline" size={19} color="#E8362B" />
+            <Text style={styles.editButtonText}>Edit</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleDeleteTask}
+            style={styles.deleteButton}
+            disabled={deleteTask.isPending}
+          >
+            {deleteTask.isPending ? (
+              <ActivityIndicator size="small" color="#E8362B" />
+            ) : (
+              <Ionicons name="trash-outline" size={19} color="#E8362B" />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
@@ -417,6 +480,7 @@ const TaskDetailsScreen = () => {
           )}
 
           {/* Add Subtask */}
+          {/* 
           <View style={styles.addSubtaskContainer}>
             <TextInput
               value={subtaskText}
@@ -448,6 +512,7 @@ const TaskDetailsScreen = () => {
               )}
             </Pressable>
           </View>
+          */}
         </View>
 
         {/* Comments */}
@@ -717,7 +782,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-
     borderBottomWidth: 1,
     borderBottomColor: "#EEEEEE",
   },
@@ -733,6 +797,39 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "700",
     color: "#222",
+  },
+
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  editButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#FFF0EE",
+    minWidth: 65,
+  },
+
+  editButtonText: {
+    color: "#E8362B",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  deleteButton: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 9,
+    backgroundColor: "#FFF0EE",
   },
 
   scrollContent: {
@@ -1074,7 +1171,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  // Activity history
   activityRow: {
     flexDirection: "row",
     alignItems: "flex-start",

@@ -1,42 +1,35 @@
 import { router } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import TaskForm from "../../../features/tasks/components/TaskForm";
+
+import TaskForm, {
+  TaskFormData,
+} from "../../../features/tasks/components/TaskForm";
 import useTaskForm from "../../../features/tasks/hooks/useTaskForm";
 import useCurrentUserId from "../../../hooks/useCurrentUserId";
-import { supabase } from "../../../lib/supabase";
 
 const Add = () => {
   const currentUserId = useCurrentUserId();
-  const addTask = useTaskForm(currentUserId ?? "");
+  const addTask = useTaskForm();
 
   if (!currentUserId) {
     return (
-      <View className="flex-1 items-center justify-center">
+      <View style={styles.loading}>
         <ActivityIndicator size="large" color="#D54215" />
       </View>
     );
   }
-  const handleSave = async (data: any) => {
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
 
-    console.log("Authenticated UUID:", user?.id);
-    console.log("Auth error:", error);
-    console.log("Current user UUID:", currentUserId);
-
-    addTask.mutate(
-      {
+  const handleSave = async (data: TaskFormData) => {
+    try {
+      await addTask.mutateAsync({
         ...data,
-        user_id: currentUserId,
-      },
-      {
-        onSuccess: () => {
-          router.push("/(tabs)/task");
-        },
-      },
-    );
+        subtasks: data.subtasks.map((item) => item.title),
+      });
+
+      router.replace("/(tabs)/task");
+    } catch (error) {
+      console.log("Add task error:", error);
+    }
   };
 
   return (
@@ -53,5 +46,10 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingTop: 80,
     paddingHorizontal: 16,
+  },
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

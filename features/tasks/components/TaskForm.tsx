@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker, {
   DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ActivityIndicator,
@@ -18,16 +18,38 @@ import {
 import { taskSchema } from "../schema/taskSchema";
 import type {
   CreateTaskInput,
+  Subtask,
+  Task,
   TaskCategory,
   TaskPriority,
   TaskStatus,
 } from "../types/task.types";
 
+// ----------------------------------
+// FORM TYPES
+// ----------------------------------
+
+export type FormSubtask = {
+  id?: string;
+  title: string;
+  is_completed: boolean;
+};
+
+export type TaskFormData = Omit<CreateTaskInput, "subtasks"> & {
+  subtasks: FormSubtask[];
+};
+
 type TaskFormProps = {
-  onSave: (data: CreateTaskInput) => void | Promise<void>;
+  onSave: (data: TaskFormData) => void | Promise<void>;
+  initialTask?: Task;
+  initialSubtasks?: Subtask[];
 };
 
 type PickerType = "dueDate" | "reminderDate" | "reminderTime" | null;
+
+// ----------------------------------
+// HELPER FUNCTIONS
+// ----------------------------------
 
 const getDefaultReminderDate = () => {
   const date = new Date();
@@ -41,6 +63,7 @@ const getDefaultReminderDate = () => {
 
 const getStartOfToday = () => {
   const today = new Date();
+
   return new Date(today.getFullYear(), today.getMonth(), today.getDate());
 };
 
@@ -54,13 +77,26 @@ const isPastDate = (date: Date) => {
   return selectedDate < getStartOfToday();
 };
 
-const TaskForm = ({ onSave }: TaskFormProps) => {
-  // Form fields
+// ----------------------------------
+// TASK FORM
+// ----------------------------------
+
+const TaskForm = ({
+  onSave,
+  initialTask,
+  initialSubtasks = [],
+}: TaskFormProps) => {
+  const isEditing = Boolean(initialTask);
+
+  // ----------------------------------
+  // FORM FIELDS
+  // ----------------------------------
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
   // Subtasks
-  const [subtasks, setSubtasks] = useState<string[]>([]);
+  const [subtasks, setSubtasks] = useState<FormSubtask[]>([]);
   const [newSubtask, setNewSubtask] = useState("");
 
   // Optional dates
@@ -70,6 +106,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [category, setCategory] = useState<TaskCategory>("personal");
+
   const [estimatedHours, setEstimatedHours] = useState("");
 
   // UI state
@@ -77,27 +114,70 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  // Picker defaults (not saved automatically)
+  // Picker defaults
   const [defaultDueDate] = useState(() => new Date());
   const [defaultReminder] = useState(() => getDefaultReminderDate());
 
   const displayedDueDate = dueDate ?? defaultDueDate;
   const displayedReminder = reminderAt ?? defaultReminder;
 
+  // ----------------------------------
+  // LOAD EXISTING TASK FOR EDITING
+  // ----------------------------------
+
+  useEffect(() => {
+    if (!initialTask) return;
+
+    setTitle(initialTask.title);
+    setDescription(initialTask.description ?? "");
+
+    setPriority(initialTask.priority);
+    setStatus(initialTask.status);
+    setCategory(initialTask.category);
+
+    setDueDate(initialTask.due_date ? new Date(initialTask.due_date) : null);
+
+    setReminderAt(
+      initialTask.reminder_at ? new Date(initialTask.reminder_at) : null,
+    );
+
+    setEstimatedHours(initialTask.estimated_hours?.toString() ?? "");
+
+    setSubtasks(
+      initialSubtasks.map((item) => ({
+        id: item.id,
+        title: item.title,
+        is_completed: item.is_completed,
+      })),
+    );
+  }, [initialTask, initialSubtasks]);
+
+  // ----------------------------------
+  // PICKER
+  // ----------------------------------
+
   const openPicker = (picker: PickerType) => {
     setActivePicker(picker);
   };
 
-  // Clear individual field errors
+  // ----------------------------------
+  // ERROR HANDLING
+  // ----------------------------------
+
   const clearFieldError = (field: string) => {
     setErrors((prev) => {
       const next = { ...prev };
+
       delete next[field];
+
       return next;
     });
   };
 
-  // Add subtask
+  // ----------------------------------
+  // ADD SUBTASK
+  // ----------------------------------
+
   const addSubtask = () => {
     const trimmed = newSubtask.trim();
 
@@ -105,20 +185,35 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
 
     if (subtasks.length >= 20) {
       Alert.alert("Limit reached", "You can add up to 20 subtasks.");
+
       return;
     }
 
-    setSubtasks((prev) => [...prev, trimmed]);
+    setSubtasks((prev) => [
+      ...prev,
+      {
+        title: trimmed,
+        is_completed: false,
+      },
+    ]);
+
     setNewSubtask("");
+
     clearFieldError("subtasks");
   };
 
-  // Remove subtask
+  // ----------------------------------
+  // REMOVE SUBTASK
+  // ----------------------------------
+
   const removeSubtask = (index: number) => {
     setSubtasks((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Handle date and time picker changes
+  // ----------------------------------
+  // DATE AND TIME PICKER CHANGES
+  // ----------------------------------
+
   const handleDateChange = (
     event: DateTimePickerEvent,
     selectedDate?: Date,
@@ -132,22 +227,15 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
 
     setActivePicker(null);
 
-    // -------------------------
-    // DUE DATE
-    // -------------------------
+    // Due date
     if (picker === "dueDate") {
-      // Due dates can be in the past.
-      // This allows overdue tasks to be created or edited.
       setDueDate(selectedDate);
       clearFieldError("due_date");
 
-      // Do not change or clear the reminder.
       return;
     }
 
-    // -------------------------
-    // REMINDER DATE
-    // -------------------------
+    // Reminder date
     if (picker === "reminderDate") {
       const updatedReminder = new Date(displayedReminder);
 
@@ -157,7 +245,6 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         selectedDate.getDate(),
       );
 
-      // Reminder must be in the future.
       if (updatedReminder.getTime() <= Date.now()) {
         const newDefaultTime = getDefaultReminderDate();
 
@@ -174,6 +261,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
           "Invalid reminder",
           "Please choose a future reminder date.",
         );
+
         return;
       }
 
@@ -183,9 +271,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       return;
     }
 
-    // -------------------------
-    // REMINDER TIME
-    // -------------------------
+    // Reminder time
     if (picker === "reminderTime") {
       const updatedReminder = new Date(displayedReminder);
 
@@ -198,28 +284,33 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
 
       if (updatedReminder.getTime() <= Date.now()) {
         Alert.alert("Invalid reminder", "Reminder time must be in the future.");
+
         return;
       }
 
-      // Reminder can be after the due date.
       setReminderAt(updatedReminder);
       clearFieldError("reminder_at");
     }
   };
 
-  // Clear optional due date
+  // ----------------------------------
+  // CLEAR DATES
+  // ----------------------------------
+
   const clearDueDate = () => {
     setDueDate(null);
     clearFieldError("due_date");
   };
 
-  // Clear optional reminder
   const clearReminder = () => {
     setReminderAt(null);
     clearFieldError("reminder_at");
   };
 
-  // Format date
+  // ----------------------------------
+  // FORMAT DATE AND TIME
+  // ----------------------------------
+
   const formatDate = (date: Date) =>
     date.toLocaleDateString([], {
       day: "numeric",
@@ -227,29 +318,32 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       year: "numeric",
     });
 
-  // Format time
   const formatTime = (date: Date) =>
     date.toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
     });
 
-  // Save task
+  // ----------------------------------
+  // SAVE TASK
+  // ----------------------------------
+
   const handleSave = async () => {
     setErrors({});
 
-    // Only validate the reminder.
-    // Due dates can be in the past.
+    // Validate reminder
     if (reminderAt && reminderAt.getTime() <= Date.now()) {
       setErrors({
         reminder_at: "Reminder must be set to a future date and time.",
       });
+
       return;
     }
 
     const estimatedValue =
       estimatedHours.trim() === "" ? null : Number(estimatedHours);
 
+    // Schema expects subtasks as string[]
     const taskData = {
       title: title.trim(),
       description: description.trim() || null,
@@ -259,7 +353,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       due_date: dueDate?.toISOString() ?? null,
       reminder_at: reminderAt?.toISOString() ?? null,
       estimated_hours: estimatedValue,
-      subtasks,
+      subtasks: subtasks.map((item) => item.title),
     };
 
     const result = taskSchema.safeParse(taskData);
@@ -276,16 +370,21 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       });
 
       setErrors(fieldErrors);
+
       return;
     }
 
     try {
       setSaving(true);
 
-      console.log("Subtasks state when saving:", subtasks);
-      console.log("Validated form data:", result.data);
+      // Send subtask objects to the save handler.
+      // Existing IDs and completion states are preserved.
+      const formData: TaskFormData = {
+        ...result.data,
+        subtasks,
+      };
 
-      await onSave(result.data as CreateTaskInput);
+      await onSave(formData);
     } catch (error) {
       console.log("Task form save error:", error);
 
@@ -296,6 +395,10 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
       setSaving(false);
     }
   };
+
+  // ----------------------------------
+  // UI
+  // ----------------------------------
 
   return (
     <View style={styles.container}>
@@ -344,6 +447,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         <View style={styles.inputGroup}>
           <View style={styles.labelRow}>
             <Text style={styles.label}>Subtasks</Text>
+
             <Text style={styles.optionalText}>{subtasks.length}/20</Text>
           </View>
 
@@ -374,10 +478,17 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
           </View>
 
           {subtasks.map((item, index) => (
-            <View key={index} style={styles.subtaskItem}>
+            <View key={item.id ?? `new-${index}`} style={styles.subtaskItem}>
               <View style={styles.subtaskInfo}>
-                <Ionicons name="ellipse-outline" size={18} color="#777777" />
-                <Text style={styles.subtaskTitle}>{item}</Text>
+                <Ionicons
+                  name={
+                    item.is_completed ? "checkmark-circle" : "ellipse-outline"
+                  }
+                  size={18}
+                  color={item.is_completed ? "#16A34A" : "#777777"}
+                />
+
+                <Text style={styles.subtaskTitle}>{item.title}</Text>
               </View>
 
               <Pressable onPress={() => removeSubtask(index)} hitSlop={8}>
@@ -405,6 +516,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         <View style={styles.inputGroup}>
           <View style={styles.labelRow}>
             <Text style={styles.label}>Due Date</Text>
+
             <Text style={styles.optionalText}>Optional</Text>
           </View>
 
@@ -432,6 +544,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
           {dueDate && isPastDate(dueDate) && (
             <View style={styles.warningContainer}>
               <Ionicons name="alert-circle-outline" size={16} color="#B7791F" />
+
               <Text style={styles.warningText}>
                 This date is in the past—it will appear as overdue.
               </Text>
@@ -447,6 +560,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
         <View style={styles.inputGroup}>
           <View style={styles.labelRow}>
             <Text style={styles.label}>Reminder</Text>
+
             <Text style={styles.optionalText}>Optional</Text>
           </View>
 
@@ -484,6 +598,7 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
               onPress={clearReminder}
             >
               <Ionicons name="close-circle-outline" size={16} color="#777777" />
+
               <Text style={styles.removeReminderText}>Remove reminder</Text>
             </Pressable>
           )}
@@ -651,7 +766,9 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
           {saving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.saveButtonText}>Save Task</Text>
+            <Text style={styles.saveButtonText}>
+              {isEditing ? "Update Task" : "Save Task"}
+            </Text>
           )}
         </Pressable>
       </ScrollView>
@@ -660,6 +777,10 @@ const TaskForm = ({ onSave }: TaskFormProps) => {
 };
 
 export default TaskForm;
+
+// ----------------------------------
+// STYLES
+// ----------------------------------
 
 const styles = StyleSheet.create({
   container: {
@@ -862,6 +983,7 @@ const styles = StyleSheet.create({
   disabledButton: {
     opacity: 0.6,
   },
+
   warningContainer: {
     flexDirection: "row",
     alignItems: "center",
