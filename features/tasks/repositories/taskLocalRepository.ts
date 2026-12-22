@@ -3,12 +3,12 @@ import type * as SQLite from "expo-sqlite";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
+import { TaskComment } from "../types/comment.types";
+import { Subtask } from "../types/subtask.types";
 import type {
   CreateTaskInput,
-  Subtask,
   Task,
   TaskActivity,
-  TaskComment,
   TaskStatus,
 } from "../types/task.types";
 
@@ -826,7 +826,84 @@ export async function deleteTaskLocally(
       throw new Error("Task not found.");
     }
 
-    // Keep the row locally so the sync engine retains its information.
+    const createOperation = await db.getFirstAsync<{
+      id: string;
+      status: string;
+    }>(
+      `SELECT id, status
+       FROM sync_queue
+       WHERE entity_type = 'task'
+         AND entity_id = ?
+         AND operation = 'CREATE'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      taskId,
+    );
+
+    // Case 1: Task has never been synced and its CREATE
+    // operation has not started processing.
+    if (
+      task.server_version === 0 &&
+      (!createOperation || createOperation.status === "PENDING")
+    ) {
+      // Remove pending child operations first.
+      // PROCESSING operations must never be cancelled here.
+      await db.runAsync(
+        `DELETE FROM sync_queue
+         WHERE entity_type IN ('subtask', 'comment', 'activity')
+           AND entity_id IN (
+             SELECT id FROM subtasks WHERE task_id = ?
+             UNION
+             SELECT id FROM task_comments WHERE task_id = ?
+             UNION
+             SELECT id FROM task_activity WHERE task_id = ?
+           )
+           AND status = 'PENDING'`,
+        taskId,
+        taskId,
+        taskId,
+      );
+
+      // Remove the task CREATE operation.
+      if (createOperation) {
+        await db.runAsync(
+          `DELETE FROM sync_queue
+           WHERE id = ?
+             AND status = 'PENDING'`,
+          createOperation.id,
+        );
+      }
+
+      // Remove any remaining pending operations for this task.
+      await db.runAsync(
+        `DELETE FROM sync_queue
+         WHERE entity_type = 'task'
+           AND entity_id = ?
+           AND status = 'PENDING'`,
+        taskId,
+      );
+
+      // Delete local child records.
+      await db.runAsync(`DELETE FROM subtasks WHERE task_id = ?`, taskId);
+
+      await db.runAsync(`DELETE FROM task_comments WHERE task_id = ?`, taskId);
+
+      await db.runAsync(`DELETE FROM task_activity WHERE task_id = ?`, taskId);
+
+      // Finally delete the local task.
+      await db.runAsync(
+        `DELETE FROM tasks
+         WHERE id = ?
+           AND user_id = ?`,
+        taskId,
+        userId,
+      );
+
+      return;
+    }
+
+    // Case 2: Task has synced, or its CREATE is already processing.
+    // Retain the local row until remote deletion is confirmed.
     await db.runAsync(
       `UPDATE tasks
        SET is_deleted = 1,
@@ -841,16 +918,15 @@ export async function deleteTaskLocally(
       userId,
     );
 
-    const deletedTask: Task = {
-      ...task,
+    const deletedTask = {
+      id: task.id,
+      user_id: task.user_id,
       is_deleted: 1,
       updated_at: now,
       local_version: task.local_version + 1,
-      sync_status: "pending",
-      last_sync_error: null,
     };
 
-    // If a DELETE is already pending, update its payload.
+    // Avoid duplicate pending DELETE operations.
     const pendingDelete = await db.getFirstAsync<{ id: string }>(
       `SELECT id
        FROM sync_queue
@@ -868,7 +944,7 @@ export async function deleteTaskLocally(
          SET payload = ?,
              updated_at = ?
          WHERE id = ?`,
-        JSON.stringify(deletedTask),
+        JSON.stringify({ id: taskId }),
         now,
         pendingDelete.id,
       );
@@ -876,36 +952,22 @@ export async function deleteTaskLocally(
       return;
     }
 
-    // Task DELETE waits for its CREATE if CREATE is unfinished.
-    const taskCreate = await db.getFirstAsync<{ id: string }>(
-      `SELECT id
-       FROM sync_queue
-       WHERE entity_type = 'task'
-         AND entity_id = ?
-         AND operation = 'CREATE'
-         AND status != 'COMPLETED'
-       LIMIT 1`,
-      taskId,
-    );
-
     await db.runAsync(
       `INSERT INTO sync_queue (
         id, entity_type, entity_id, user_id,
         operation, payload, base_version, status,
         created_at, updated_at, idempotency_key,
         depends_on_operation_id
-      ) VALUES (
-        ?, 'task', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?
-      )`,
+      ) VALUES (?, 'task', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?)`,
       Crypto.randomUUID(),
       taskId,
       userId,
-      JSON.stringify(deletedTask),
+      JSON.stringify({ id: taskId }),
       task.server_version,
       now,
       now,
-      `task:${taskId}:DELETE:${deletedTask.local_version}`,
-      taskCreate?.id ?? null,
+      `task:${taskId}:DELETE:${task.local_version + 1}`,
+      createOperation?.status === "PROCESSING" ? createOperation.id : null,
     );
   });
 }
