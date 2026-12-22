@@ -16,6 +16,7 @@ import {
 import useTaskDelete from "../../../../features/tasks/hooks/useTaskDelete";
 import useTaskDetails from "../../../../features/tasks/hooks/useTaskDetail";
 import type { TaskStatus } from "../../../../features/tasks/types/task.types";
+import useCurrentUserId from "../../../../hooks/useCurrentUserId";
 
 const STATUS_OPTIONS: {
   label: string;
@@ -40,7 +41,7 @@ const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const deleteTask = useTaskDelete();
-
+  const currentUserId = useCurrentUserId();
   const {
     data,
     isLoading,
@@ -97,7 +98,10 @@ const TaskDetailsScreen = () => {
           style: "destructive",
           onPress: async () => {
             try {
-              await deleteTask.mutateAsync(id);
+              await deleteTask.mutateAsync({
+                taskId: id,
+                userId: currentUserId ?? "",
+              });
               router.replace("/(tabs)/task");
             } catch (error) {
               console.error("DELETE TASK ERROR:", error);
