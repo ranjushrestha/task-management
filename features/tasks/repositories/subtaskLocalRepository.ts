@@ -1,0 +1,464 @@
+import * as Crypto from "expo-crypto";
+import type * as SQLite from "expo-sqlite";
+
+import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
+
+import type { Subtask } from "../types/task.types";
+
+// --------------------------------------------------
+// HELPER: QUEUE SUBTASK OPERATION
+// --------------------------------------------------
+
+async function queueSubtaskOperation(
+  db: SQLite.SQLiteDatabase,
+  subtask: Subtask,
+  userId: string,
+  operation: "CREATE" | "UPDATE" | "DELETE",
+  now: string,
+): Promise<void> {
+  // If CREATE is pending, update its payload instead.
+  const pendingCreate = await db.getFirstAsync<{ id: string }>(
+    `SELECT id
+     FROM sync_queue
+     WHERE entity_type = 'subtask'
+       AND entity_id = ?
+       AND operation = 'CREATE'
+       AND status = 'PENDING'
+     LIMIT 1`,
+    subtask.id,
+  );
+
+  if (pendingCreate && operation !== "DELETE") {
+    await db.runAsync(
+      `UPDATE sync_queue
+       SET payload = ?,
+           updated_at = ?
+       WHERE id = ?`,
+      JSON.stringify(subtask),
+      now,
+      pendingCreate.id,
+    );
+
+    return;
+  }
+
+  // Find an unfinished CREATE. Later operations must wait for it.
+  const unfinishedCreate = await db.getFirstAsync<{ id: string }>(
+    `SELECT id
+     FROM sync_queue
+     WHERE entity_type = 'subtask'
+       AND entity_id = ?
+       AND operation = 'CREATE'
+       AND status != 'COMPLETED'
+     LIMIT 1`,
+    subtask.id,
+  );
+
+  // Coalesce an existing pending UPDATE.
+  if (operation === "UPDATE") {
+    const pendingUpdate = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_queue
+       WHERE entity_type = 'subtask'
+         AND entity_id = ?
+         AND operation = 'UPDATE'
+         AND status = 'PENDING'
+       LIMIT 1`,
+      subtask.id,
+    );
+
+    if (pendingUpdate) {
+      await db.runAsync(
+        `UPDATE sync_queue
+         SET payload = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        JSON.stringify(subtask),
+        now,
+        pendingUpdate.id,
+      );
+
+      return;
+    }
+  }
+
+  // Insert a new operation.
+  await db.runAsync(
+    `INSERT INTO sync_queue (
+      id,
+      entity_type,
+      entity_id,
+      user_id,
+      operation,
+      payload,
+      base_version,
+      status,
+      created_at,
+      updated_at,
+      idempotency_key,
+      depends_on_operation_id
+    ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+    Crypto.randomUUID(),
+    subtask.id,
+    userId,
+    operation,
+    JSON.stringify(subtask),
+    subtask.server_version,
+    now,
+    now,
+    `subtask:${subtask.id}:${operation}:${subtask.local_version}`,
+    unfinishedCreate?.id ?? null,
+  );
+}
+
+// --------------------------------------------------
+// ADD SUBTASK LOCALLY
+// --------------------------------------------------
+
+export async function addSubtaskLocally(
+  taskId: string,
+  title: string,
+  userId: string,
+): Promise<Subtask> {
+  const trimmedTitle = title.trim();
+
+  if (!trimmedTitle) {
+    throw new Error("Subtask title cannot be empty.");
+  }
+
+  const now = new Date().toISOString();
+
+  return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
+    // Verify that the parent task belongs to this user.
+    const task = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM tasks
+       WHERE id = ?
+         AND user_id = ?
+         AND is_deleted = 0`,
+      taskId,
+      userId,
+    );
+
+    if (!task) {
+      throw new Error("Parent task not found.");
+    }
+
+    const subtask: Subtask = {
+      id: Crypto.randomUUID(),
+      task_id: taskId,
+      title: trimmedTitle,
+      is_completed: false,
+      created_at: now,
+      updated_at: now,
+
+      sync_status: "pending",
+      local_version: 1,
+      server_version: 0,
+      server_updated_at: null,
+      last_sync_error: null,
+    };
+
+    // Insert locally.
+    await db.runAsync(
+      `INSERT INTO subtasks (
+        id,
+        task_id,
+        title,
+        is_completed,
+        created_at,
+        updated_at,
+        sync_status,
+        local_version,
+        server_version
+      ) VALUES (?, ?, ?, 0, ?, ?, 'pending', 1, 0)`,
+      subtask.id,
+      taskId,
+      trimmedTitle,
+      now,
+      now,
+    );
+
+    // Queue CREATE in the same transaction.
+    await queueSubtaskOperation(db, subtask, userId, "CREATE", now);
+
+    return subtask;
+  });
+}
+
+// --------------------------------------------------
+// GET SUBTASKS LOCALLY
+// --------------------------------------------------
+
+export async function getSubtasksLocally(taskId: string): Promise<Subtask[]> {
+  const db = await getTaskDatabase();
+
+  return db.getAllAsync<Subtask>(
+    `SELECT *
+     FROM subtasks
+     WHERE task_id = ?
+     ORDER BY created_at ASC`,
+    taskId,
+  );
+}
+
+// --------------------------------------------------
+// UPDATE SUBTASK TITLE LOCALLY
+// --------------------------------------------------
+
+export async function updateSubtaskLocally(
+  subtaskId: string,
+  title: string,
+  userId: string,
+): Promise<Subtask> {
+  const trimmedTitle = title.trim();
+
+  if (!trimmedTitle) {
+    throw new Error("Subtask title cannot be empty.");
+  }
+
+  const now = new Date().toISOString();
+
+  return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
+    const existing = await db.getFirstAsync<Subtask>(
+      `SELECT s.*
+       FROM subtasks s
+       JOIN tasks t ON t.id = s.task_id
+       WHERE s.id = ?
+         AND t.user_id = ?
+         AND t.is_deleted = 0`,
+      subtaskId,
+      userId,
+    );
+
+    if (!existing) {
+      throw new Error("Subtask not found.");
+    }
+
+    const subtask: Subtask = {
+      ...existing,
+      title: trimmedTitle,
+      updated_at: now,
+      local_version: existing.local_version + 1,
+      sync_status: "pending",
+      last_sync_error: null,
+    };
+
+    await db.runAsync(
+      `UPDATE subtasks
+       SET title = ?,
+           updated_at = ?,
+           local_version = ?,
+           sync_status = 'pending',
+           last_sync_error = NULL
+       WHERE id = ?`,
+      trimmedTitle,
+      now,
+      subtask.local_version,
+      subtaskId,
+    );
+
+    await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
+
+    return subtask;
+  });
+}
+
+// --------------------------------------------------
+// TOGGLE SUBTASK LOCALLY
+// --------------------------------------------------
+
+export async function toggleSubtaskLocally(
+  subtaskId: string,
+  isCompleted: boolean,
+  userId: string,
+): Promise<Subtask> {
+  const now = new Date().toISOString();
+
+  return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
+    const existing = await db.getFirstAsync<Subtask>(
+      `SELECT s.*
+       FROM subtasks s
+       JOIN tasks t ON t.id = s.task_id
+       WHERE s.id = ?
+         AND t.user_id = ?
+         AND t.is_deleted = 0`,
+      subtaskId,
+      userId,
+    );
+
+    if (!existing) {
+      throw new Error("Subtask not found.");
+    }
+
+    const subtask: Subtask = {
+      ...existing,
+      is_completed: isCompleted,
+      updated_at: now,
+      local_version: existing.local_version + 1,
+      sync_status: "pending",
+      last_sync_error: null,
+    };
+
+    await db.runAsync(
+      `UPDATE subtasks
+       SET is_completed = ?,
+           updated_at = ?,
+           local_version = ?,
+           sync_status = 'pending',
+           last_sync_error = NULL
+       WHERE id = ?`,
+      isCompleted ? 1 : 0,
+      now,
+      subtask.local_version,
+      subtaskId,
+    );
+
+    await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
+
+    return subtask;
+  });
+}
+
+// --------------------------------------------------
+// DELETE SUBTASK LOCALLY
+// --------------------------------------------------
+
+export async function deleteSubtaskLocally(
+  subtaskId: string,
+  userId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+
+  await withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
+    const existing = await db.getFirstAsync<Subtask>(
+      `SELECT s.*
+       FROM subtasks s
+       JOIN tasks t ON t.id = s.task_id
+       WHERE s.id = ?
+         AND t.user_id = ?
+         AND t.is_deleted = 0`,
+      subtaskId,
+      userId,
+    );
+
+    if (!existing) {
+      throw new Error("Subtask not found.");
+    }
+
+    // If CREATE is still pending, the subtask has never reached Supabase.
+    // Cancel its CREATE and remove the local row.
+    const pendingCreate = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_queue
+       WHERE entity_type = 'subtask'
+         AND entity_id = ?
+         AND operation = 'CREATE'
+         AND status = 'PENDING'
+       LIMIT 1`,
+      subtaskId,
+    );
+
+    if (pendingCreate) {
+      await db.runAsync(
+        `DELETE FROM sync_queue
+         WHERE id = ?`,
+        pendingCreate.id,
+      );
+
+      await db.runAsync(
+        `DELETE FROM subtasks
+         WHERE id = ?`,
+        subtaskId,
+      );
+
+      return;
+    }
+
+    // Preserve the local row as a deletion tombstone.
+    const subtask: Subtask = {
+      ...existing,
+      updated_at: now,
+      local_version: existing.local_version + 1,
+      sync_status: "pending",
+      last_sync_error: null,
+    };
+
+    await db.runAsync(
+      `UPDATE subtasks
+       SET updated_at = ?,
+           local_version = ?,
+           sync_status = 'pending',
+           last_sync_error = NULL
+       WHERE id = ?`,
+      now,
+      subtask.local_version,
+      subtaskId,
+    );
+
+    // Check whether a DELETE is already waiting.
+    const pendingDelete = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_queue
+       WHERE entity_type = 'subtask'
+         AND entity_id = ?
+         AND operation = 'DELETE'
+         AND status = 'PENDING'
+       LIMIT 1`,
+      subtaskId,
+    );
+
+    if (pendingDelete) {
+      await db.runAsync(
+        `UPDATE sync_queue
+         SET payload = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        JSON.stringify(subtask),
+        now,
+        pendingDelete.id,
+      );
+
+      return;
+    }
+
+    // If CREATE is processing, DELETE must wait for it.
+    const unfinishedCreate = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_queue
+       WHERE entity_type = 'subtask'
+         AND entity_id = ?
+         AND operation = 'CREATE'
+         AND status != 'COMPLETED'
+       LIMIT 1`,
+      subtaskId,
+    );
+
+    // Queue DELETE.
+    await db.runAsync(
+      `INSERT INTO sync_queue (
+        id,
+        entity_type,
+        entity_id,
+        user_id,
+        operation,
+        payload,
+        base_version,
+        status,
+        created_at,
+        updated_at,
+        idempotency_key,
+        depends_on_operation_id
+      ) VALUES (?, 'subtask', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?)`,
+      Crypto.randomUUID(),
+      subtaskId,
+      userId,
+      JSON.stringify(subtask),
+      subtask.server_version,
+      now,
+      now,
+      `subtask:${subtaskId}:DELETE:${subtask.local_version}`,
+      unfinishedCreate?.id ?? null,
+    );
+  });
+}

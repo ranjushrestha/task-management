@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "../../../lib/supabase";
+
+import { getTasksLocally } from "../repositories/taskLocalRepository";
 import type { Task } from "../types/task.types";
 
 const useTasks = (currentUserId: string) => {
@@ -7,16 +8,7 @@ const useTasks = (currentUserId: string) => {
     queryKey: ["tasks", "list", currentUserId],
 
     queryFn: async (): Promise<Task[]> => {
-      const { data, error } = await supabase
-        .from("tasks")
-        .select("*")
-        .eq("user_id", currentUserId);
-
-      if (error) {
-        throw error;
-      }
-
-      return (data ?? []) as Task[];
+      return getTasksLocally(currentUserId);
     },
 
     enabled: !!currentUserId,

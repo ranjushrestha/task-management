@@ -4,45 +4,40 @@ import { router, useLocalSearchParams } from "expo-router";
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 
 import TaskForm, {
-    TaskFormData,
+  TaskFormData,
 } from "../../../../features/tasks/components/TaskForm";
+
 import useTaskUpdate from "../../../../features/tasks/hooks/useTaskUpdate";
-import type {
-    Subtask,
-    Task,
-} from "../../../../features/tasks/types/task.types";
+
+import { getTaskDetailsLocally } from "../../../../features/tasks/repositories/taskLocalRepository";
+
 import useCurrentUserId from "../../../../hooks/useCurrentUserId";
-import { supabase } from "../../../../lib/supabase";
 
 const EditTask = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
+
   const currentUserId = useCurrentUserId();
   const updateTask = useTaskUpdate();
 
+  // Read task and subtasks from SQLite.
   const { data, isLoading, isError } = useQuery({
     queryKey: ["task-edit", id, currentUserId],
     enabled: Boolean(id && currentUserId),
+
     queryFn: async () => {
-      const { data: task, error: taskError } = await supabase
-        .from("tasks")
-        .select("*")
-        .eq("id", id)
-        .eq("user_id", currentUserId!)
-        .single();
+      if (!id) {
+        throw new Error("Task ID is required.");
+      }
 
-      if (taskError) throw taskError;
+      const result = await getTaskDetailsLocally(id);
 
-      const { data: subtasks, error: subtaskError } = await supabase
-        .from("subtasks")
-        .select("*")
-        .eq("task_id", id)
-        .order("created_at", { ascending: true });
-
-      if (subtaskError) throw subtaskError;
+      if (!result || !result.task) {
+        throw new Error("Task not found.");
+      }
 
       return {
-        task: task as Task,
-        subtasks: (subtasks ?? []) as Subtask[],
+        task: result.task,
+        subtasks: result.subtasks ?? [],
       };
     },
   });
@@ -55,9 +50,10 @@ const EditTask = () => {
       });
 
       Alert.alert("Success", "Task updated successfully.");
-      //   router.back();
+      router.back();
     } catch (error) {
       console.log("Update task error:", error);
+
       Alert.alert(
         "Update failed",
         error instanceof Error ? error.message : "Please try again.",
@@ -77,7 +73,9 @@ const EditTask = () => {
     return (
       <View style={styles.center}>
         <Ionicons name="alert-circle-outline" size={40} color="#DC2626" />
+
         <Text style={styles.errorText}>Unable to load this task.</Text>
+
         <Text onPress={() => router.back()} style={styles.backText}>
           Go back
         </Text>

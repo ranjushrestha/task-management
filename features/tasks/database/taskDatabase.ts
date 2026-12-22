@@ -1,0 +1,235 @@
+import * as SQLite from "expo-sqlite";
+
+/**
+ * Local-first database for tasks and their child records.
+ *
+ * IMPORTANT:
+ * - Screens must read from SQLite, never directly from Supabase.
+ * - Local mutations and sync_queue inserts must be performed in the SAME
+ *   SQLite transaction (implemented in the repository layer).
+ * - A row is marked synced only after Supabase confirms the operation.
+ */
+
+const DATABASE_NAME = "task-management.db";
+const DATABASE_VERSION = 1;
+
+let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+const INITIAL_SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  priority TEXT NOT NULL CHECK (priority IN ('low', 'medium', 'high', 'critical')),
+  status TEXT NOT NULL CHECK (status IN ('todo', 'in_progress', 'completed')),
+  category TEXT NOT NULL CHECK (category IN ('personal', 'work', 'other')),
+  due_date TEXT,
+  reminder_at TEXT,
+  estimated_hours REAL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+
+  -- Local-first and optimistic-concurrency metadata.
+  sync_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (sync_status IN ('synced', 'pending', 'syncing', 'failed')),
+  local_version INTEGER NOT NULL DEFAULT 1,
+  server_version INTEGER NOT NULL DEFAULT 0,
+  server_updated_at TEXT,
+  is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+  last_sync_error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS subtasks (
+  id TEXT PRIMARY KEY NOT NULL,
+  task_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (sync_status IN ('synced', 'pending', 'syncing', 'failed')),
+  local_version INTEGER NOT NULL DEFAULT 1,
+  server_version INTEGER NOT NULL DEFAULT 0,
+  server_updated_at TEXT,
+  is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+  last_sync_error TEXT,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS task_comments (
+  id TEXT PRIMARY KEY NOT NULL,
+  task_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (sync_status IN ('synced', 'pending', 'syncing', 'failed')),
+  local_version INTEGER NOT NULL DEFAULT 1,
+  server_version INTEGER NOT NULL DEFAULT 0,
+  server_updated_at TEXT,
+  is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
+  last_sync_error TEXT,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE RESTRICT
+);
+
+
+CREATE TABLE IF NOT EXISTS task_activity (
+  id TEXT PRIMARY KEY NOT NULL,
+  task_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  description TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+
+  sync_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (sync_status IN ('synced', 'pending', 'syncing', 'failed')),
+
+  local_version INTEGER NOT NULL DEFAULT 1,
+  server_version INTEGER NOT NULL DEFAULT 0,
+  is_deleted INTEGER NOT NULL DEFAULT 0
+    CHECK (is_deleted IN (0, 1)),
+
+  last_sync_error TEXT,
+
+  FOREIGN KEY (task_id)
+    REFERENCES tasks(id)
+    ON DELETE RESTRICT
+);
+
+
+-- Durable outbox. Entity type is required because IDs are unique only within
+-- each entity table. Dependencies preserve parent-before-child sync ordering.
+CREATE TABLE IF NOT EXISTS sync_queue (
+  id TEXT PRIMARY KEY NOT NULL,
+  entity_type TEXT NOT NULL
+    CHECK (entity_type IN ('task', 'subtask', 'comment', 'activity')),
+  entity_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('CREATE', 'UPDATE', 'DELETE')),
+  payload TEXT NOT NULL,
+  base_version INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING', 'PROCESSING', 'FAILED', 'COMPLETED')),
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_error TEXT,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  depends_on_operation_id TEXT,
+  processing_started_at TEXT,
+  completed_at TEXT,
+  FOREIGN KEY (depends_on_operation_id) REFERENCES sync_queue(id)
+    ON DELETE SET NULL
+);
+
+-- Keep complete local and remote snapshots when a merge cannot be automatic.
+CREATE TABLE IF NOT EXISTS sync_conflicts (
+  id TEXT PRIMARY KEY NOT NULL,
+  entity_type TEXT NOT NULL
+    CHECK (entity_type IN ('task', 'subtask', 'comment')),
+  entity_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  base_version INTEGER NOT NULL,
+  local_version INTEGER NOT NULL,
+  server_version INTEGER NOT NULL,
+  base_payload TEXT NOT NULL,
+  local_payload TEXT NOT NULL,
+  server_payload TEXT NOT NULL,
+  conflicting_fields TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'OPEN'
+    CHECK (status IN ('OPEN', 'RESOLVED_LOCAL', 'RESOLVED_SERVER', 'RESOLVED_MERGED')),
+  resolution_payload TEXT,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sync_metadata (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_user_updated
+  ON tasks(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tasks_user_status
+  ON tasks(user_id, status, is_deleted);
+CREATE INDEX IF NOT EXISTS idx_tasks_user_priority
+  ON tasks(user_id, priority, is_deleted);
+CREATE INDEX IF NOT EXISTS idx_tasks_user_category
+  ON tasks(user_id, category, is_deleted);
+CREATE INDEX IF NOT EXISTS idx_tasks_due_date
+  ON tasks(user_id, due_date, is_deleted);
+CREATE INDEX IF NOT EXISTS idx_subtasks_task
+  ON subtasks(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_comments_task
+  ON task_comments(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_task
+  ON task_activity(task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sync_queue_ready
+  ON sync_queue(status, next_retry_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_sync_queue_entity
+  ON sync_queue(entity_type, entity_id, status);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open
+  ON sync_conflicts(user_id, status, created_at DESC);
+`;
+
+export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
+  if (!databasePromise) {
+    databasePromise = (async () => {
+      const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
+      await db.execAsync("PRAGMA foreign_keys = ON;");
+
+      const result = await db.getFirstAsync<{ user_version: number }>(
+        "PRAGMA user_version;",
+      );
+      const currentVersion = result?.user_version ?? 0;
+
+      if (currentVersion < 1) {
+        await db.execAsync(INITIAL_SCHEMA);
+        await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION};`);
+      }
+
+      return db;
+    })().catch((error) => {
+      databasePromise = null;
+      throw error;
+    });
+  }
+
+  return databasePromise;
+}
+
+/** Run related local writes as one atomic SQLite transaction. */
+export async function withTaskTransaction<T>(
+  callback: (db: SQLite.SQLiteDatabase) => Promise<T>,
+): Promise<T> {
+  const db = await getTaskDatabase();
+  let result!: T;
+
+  await db.withTransactionAsync(async () => {
+    result = await callback(db);
+  });
+
+  return result;
+}
+
+export async function checkTaskDatabase() {
+  const db = await getTaskDatabase();
+
+  const tables = await db.getAllAsync(
+    `SELECT name FROM sqlite_master WHERE type = 'table'`,
+  );
+
+  console.log("DATABASE TABLES:", tables);
+
+  const columns = await db.getAllAsync(`PRAGMA table_info(tasks)`);
+
+  console.log("TASK TABLE COLUMNS:", columns);
+}

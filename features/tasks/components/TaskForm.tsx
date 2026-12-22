@@ -25,10 +25,6 @@ import type {
   TaskStatus,
 } from "../types/task.types";
 
-// ----------------------------------
-// FORM TYPES
-// ----------------------------------
-
 export type FormSubtask = {
   id?: string;
   title: string;
@@ -46,10 +42,6 @@ type TaskFormProps = {
 };
 
 type PickerType = "dueDate" | "reminderDate" | "reminderTime" | null;
-
-// ----------------------------------
-// HELPER FUNCTIONS
-// ----------------------------------
 
 const getDefaultReminderDate = () => {
   const date = new Date();
@@ -77,20 +69,12 @@ const isPastDate = (date: Date) => {
   return selectedDate < getStartOfToday();
 };
 
-// ----------------------------------
-// TASK FORM
-// ----------------------------------
-
 const TaskForm = ({
   onSave,
   initialTask,
   initialSubtasks = [],
 }: TaskFormProps) => {
   const isEditing = Boolean(initialTask);
-
-  // ----------------------------------
-  // FORM FIELDS
-  // ----------------------------------
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -121,10 +105,6 @@ const TaskForm = ({
   const displayedDueDate = dueDate ?? defaultDueDate;
   const displayedReminder = reminderAt ?? defaultReminder;
 
-  // ----------------------------------
-  // LOAD EXISTING TASK FOR EDITING
-  // ----------------------------------
-
   useEffect(() => {
     if (!initialTask) return;
 
@@ -152,17 +132,9 @@ const TaskForm = ({
     );
   }, [initialTask, initialSubtasks]);
 
-  // ----------------------------------
-  // PICKER
-  // ----------------------------------
-
   const openPicker = (picker: PickerType) => {
     setActivePicker(picker);
   };
-
-  // ----------------------------------
-  // ERROR HANDLING
-  // ----------------------------------
 
   const clearFieldError = (field: string) => {
     setErrors((prev) => {
@@ -173,10 +145,6 @@ const TaskForm = ({
       return next;
     });
   };
-
-  // ----------------------------------
-  // ADD SUBTASK
-  // ----------------------------------
 
   const addSubtask = () => {
     const trimmed = newSubtask.trim();
@@ -202,17 +170,9 @@ const TaskForm = ({
     clearFieldError("subtasks");
   };
 
-  // ----------------------------------
-  // REMOVE SUBTASK
-  // ----------------------------------
-
   const removeSubtask = (index: number) => {
     setSubtasks((prev) => prev.filter((_, i) => i !== index));
   };
-
-  // ----------------------------------
-  // DATE AND TIME PICKER CHANGES
-  // ----------------------------------
 
   const handleDateChange = (
     event: DateTimePickerEvent,
@@ -293,10 +253,6 @@ const TaskForm = ({
     }
   };
 
-  // ----------------------------------
-  // CLEAR DATES
-  // ----------------------------------
-
   const clearDueDate = () => {
     setDueDate(null);
     clearFieldError("due_date");
@@ -306,10 +262,6 @@ const TaskForm = ({
     setReminderAt(null);
     clearFieldError("reminder_at");
   };
-
-  // ----------------------------------
-  // FORMAT DATE AND TIME
-  // ----------------------------------
 
   const formatDate = (date: Date) =>
     date.toLocaleDateString([], {
@@ -323,10 +275,6 @@ const TaskForm = ({
       hour: "2-digit",
       minute: "2-digit",
     });
-
-  // ----------------------------------
-  // SAVE TASK
-  // ----------------------------------
 
   const handleSave = async () => {
     setErrors({});
@@ -395,10 +343,6 @@ const TaskForm = ({
       setSaving(false);
     }
   };
-
-  // ----------------------------------
-  // UI
-  // ----------------------------------
 
   return (
     <View style={styles.container}>

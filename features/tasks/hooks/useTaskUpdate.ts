@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../../../lib/supabase";
+
 import type { TaskFormData } from "../components/TaskForm";
-import type { Task } from "../types/task.types";
+
+import useCurrentUserId from "../../../hooks/useCurrentUserId";
+import { updateTaskLocally } from "../repositories/taskLocalRepository";
 
 type UpdateTaskVariables = {
   taskId: string;
@@ -10,37 +12,19 @@ type UpdateTaskVariables = {
 
 const useTaskUpdate = () => {
   const queryClient = useQueryClient();
+  const userId = useCurrentUserId();
 
   return useMutation({
-    mutationFn: async ({
-      taskId,
-      data,
-    }: UpdateTaskVariables): Promise<Task> => {
-      const { data: updatedTask, error } = await supabase.rpc(
-        "update_task_with_subtasks",
-        {
-          p_task_id: taskId,
-          p_title: data.title,
-          p_description: data.description ?? null,
-          p_priority: data.priority,
-          p_status: data.status,
-          p_category: data.category,
-          p_due_date: data.due_date ?? null,
-          p_reminder_at: data.reminder_at ?? null,
-          p_estimated_hours: data.estimated_hours ?? null,
-          p_subtasks: data.subtasks,
-        },
-      );
-
-      if (error) {
-        throw error;
+    mutationFn: async ({ taskId, data }: UpdateTaskVariables) => {
+      if (!taskId) {
+        throw new Error("Task ID is required.");
       }
 
-      if (!updatedTask) {
-        throw new Error("Task update returned no data.");
+      if (!userId) {
+        throw new Error("User is not authenticated.");
       }
 
-      return updatedTask as Task;
+      return updateTaskLocally(taskId, data, userId);
     },
 
     onSuccess: async (_, variables) => {
@@ -49,7 +33,7 @@ const useTaskUpdate = () => {
           queryKey: ["tasks"],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["task", variables.taskId],
+          queryKey: ["tasks", "detail", variables.taskId],
         }),
         queryClient.invalidateQueries({
           queryKey: ["task-edit", variables.taskId],

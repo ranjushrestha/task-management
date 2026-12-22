@@ -1,200 +1,100 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../../../lib/supabase";
-import type {
-  Subtask,
-  Task,
-  TaskComment,
-  TaskStatus,
-} from "../types/task.types";
 
-interface TaskActivity {
-  id: string;
-  task_id: string;
-  user_id: string;
-  action: string;
-  description: Record<string, unknown> | null;
-  created_at: string;
-}
+import type { TaskStatus } from "../types/task.types";
 
-interface TaskDetails {
-  task: Task;
-  subtasks: Subtask[];
-  comments: TaskComment[];
-  activity: TaskActivity[];
-}
+import {
+  getTaskDetailsLocally,
+  updateTaskStatusLocally,
+} from "../repositories/taskLocalRepository";
+
+import {
+  addSubtaskLocally,
+  deleteSubtaskLocally,
+  toggleSubtaskLocally,
+  updateSubtaskLocally,
+} from "../repositories/subtaskLocalRepository";
+
+import {
+  addCommentLocally,
+  deleteCommentLocally,
+  editCommentLocally,
+} from "../repositories/commentLocalRepository";
+
+import useCurrentUserId from "../../../hooks/useCurrentUserId";
 
 const useTaskDetails = (taskId: string) => {
   const queryClient = useQueryClient();
+  const userId = useCurrentUserId();
 
-  // Helper: record an activity
-  const logActivity = async (
-    action: string,
-    description: Record<string, unknown> = {},
-  ) => {
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      console.error("ACTIVITY USER ERROR:", userError);
-      return;
-    }
-
-    const { error } = await supabase.from("task_activity").insert({
-      task_id: taskId,
-      user_id: user.id,
-      action,
-      description,
+  // Refresh task details and task list after local mutations.
+  const invalidateTaskQueries = async () => {
+    await queryClient.invalidateQueries({
+      queryKey: ["tasks", "detail", taskId],
     });
 
-    if (error) {
-      console.error("ACTIVITY LOG ERROR:", error);
-    }
+    await queryClient.invalidateQueries({
+      queryKey: ["tasks", "list", userId],
+    });
   };
 
-  // Fetch task, subtasks, comments and activity
+  // READ task, subtasks, comments and activity from SQLite.
   const taskQuery = useQuery({
     queryKey: ["tasks", "detail", taskId],
     enabled: !!taskId,
-
-    queryFn: async (): Promise<TaskDetails> => {
-      const { data: task, error: taskError } = await supabase
-        .from("tasks")
-        .select("*")
-        .eq("id", taskId)
-        .single();
-
-      if (taskError) throw taskError;
-
-      const { data: subtasks, error: subtaskError } = await supabase
-        .from("subtasks")
-        .select("*")
-        .eq("task_id", taskId)
-        .order("created_at", { ascending: true });
-
-      if (subtaskError) throw subtaskError;
-
-      const { data: comments, error: commentError } = await supabase
-        .from("task_comments")
-        .select("*")
-        .eq("task_id", taskId)
-        .order("created_at", { ascending: true });
-
-      if (commentError) throw commentError;
-
-      const { data: activity, error: activityError } = await supabase
-        .from("task_activity")
-        .select("*")
-        .eq("task_id", taskId)
-        .order("created_at", { ascending: false });
-
-      if (activityError) throw activityError;
-
-      return {
-        task: task as Task,
-        subtasks: (subtasks ?? []) as Subtask[],
-        comments: (comments ?? []) as TaskComment[],
-        activity: (activity ?? []) as TaskActivity[],
-      };
-    },
+    queryFn: () => getTaskDetailsLocally(taskId),
   });
 
-  // Update main task status
+  // UPDATE task status locally and queue it for sync.
   const updateTaskStatus = useMutation({
     mutationFn: async (status: TaskStatus) => {
-      const { data: currentTask, error: fetchError } = await supabase
-        .from("tasks")
-        .select("status")
-        .eq("id", taskId)
-        .single();
-
-      if (fetchError) throw fetchError;
-
-      const oldStatus = currentTask.status;
-
-      if (oldStatus === status) {
-        return null;
+      if (!taskId) {
+        throw new Error("Task ID is required.");
       }
 
-      const completedAt =
-        status === "completed" ? new Date().toISOString() : null;
-
-      const { data, error } = await supabase
-        .from("tasks")
-        .update({
-          status,
-          completed_at: completedAt,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", taskId)
-        .select()
-        .single();
-
-      if (error) {
-        console.error("TASK STATUS UPDATE ERROR:", error);
-        throw error;
+      if (!userId) {
+        throw new Error("User is not authenticated.");
       }
 
-      await logActivity("status_changed", {
-        old_status: oldStatus,
-        new_status: status,
-      });
-
-      return data;
+      return updateTaskStatusLocally(taskId, status, userId);
     },
-
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
-
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "list"],
-      });
-    },
+    onSuccess: invalidateTaskQueries,
   });
 
-  // Add subtask
+  // ADD a subtask locally and queue CREATE.
   const addSubtask = useMutation({
     mutationFn: async (title: string) => {
-      const trimmedTitle = title.trim();
-
-      if (!trimmedTitle) {
-        throw new Error("Subtask title cannot be empty.");
+      if (!taskId) {
+        throw new Error("Task ID is required.");
       }
 
-      const { data, error } = await supabase
-        .from("subtasks")
-        .insert({
-          task_id: taskId,
-          title: trimmedTitle,
-          is_completed: false,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error("ADD SUBTASK ERROR:", error);
-        throw error;
+      if (!userId) {
+        throw new Error("User is not authenticated.");
       }
 
-      await logActivity("subtask_added", {
-        subtask_id: data.id,
-        title: data.title,
-      });
-
-      return data;
+      return addSubtaskLocally(taskId, title, userId);
     },
-
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
-    },
+    onSuccess: invalidateTaskQueries,
   });
 
-  // Toggle subtask completion
+  // EDIT a subtask locally and queue UPDATE.
+  const editSubtask = useMutation({
+    mutationFn: async ({
+      subtaskId,
+      title,
+    }: {
+      subtaskId: string;
+      title: string;
+    }) => {
+      if (!userId) {
+        throw new Error("User is not authenticated.");
+      }
+
+      return updateSubtaskLocally(subtaskId, title, userId);
+    },
+    onSuccess: invalidateTaskQueries,
+  });
+
+  // TOGGLE subtask completion locally and queue UPDATE.
   const toggleSubtask = useMutation({
     mutationFn: async ({
       subtaskId,
@@ -203,88 +103,50 @@ const useTaskDetails = (taskId: string) => {
       subtaskId: string;
       isCompleted: boolean;
     }) => {
-      const { data, error } = await supabase
-        .from("subtasks")
-        .update({
-          is_completed: isCompleted,
-        })
-        .eq("id", subtaskId)
-        .select()
-        .single();
-
-      if (error) {
-        console.error("SUBTASK UPDATE ERROR:", error);
-        throw error;
+      if (!userId) {
+        throw new Error("User is not authenticated.");
       }
 
-      await logActivity(
-        isCompleted ? "subtask_completed" : "subtask_reopened",
-        {
-          subtask_id: subtaskId,
-          title: data.title,
-        },
-      );
-
-      return data;
+      return toggleSubtaskLocally(subtaskId, isCompleted, userId);
     },
-
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
-    },
+    onSuccess: invalidateTaskQueries,
   });
 
-  // Add comment
+  // DELETE a subtask locally and queue DELETE.
+  const deleteSubtask = useMutation({
+    mutationFn: async (subtaskId: string) => {
+      if (!userId) {
+        throw new Error("User is not authenticated.");
+      }
+
+      return deleteSubtaskLocally(subtaskId, userId);
+    },
+    onSuccess: invalidateTaskQueries,
+  });
+
+  // ADD a comment locally and queue CREATE.
   const addComment = useMutation({
     mutationFn: async (content: string) => {
+      if (!taskId) {
+        throw new Error("Task ID is required.");
+      }
+
+      if (!userId) {
+        throw new Error("You must be logged in to comment.");
+      }
+
       const trimmedContent = content.trim();
 
       if (!trimmedContent) {
         throw new Error("Comment cannot be empty.");
       }
 
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-
-      if (!user) {
-        throw new Error("You must be logged in to comment.");
-      }
-
-      const { data, error } = await supabase
-        .from("task_comments")
-        .insert({
-          task_id: taskId,
-          user_id: user.id,
-          content: trimmedContent,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error("ADD COMMENT ERROR:", error);
-        throw error;
-      }
-
-      await logActivity("comment_added", {
-        comment_id: data.id,
-      });
-
-      return data;
+      return addCommentLocally(taskId, userId, trimmedContent);
     },
-
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
-    },
+    onSuccess: invalidateTaskQueries,
   });
 
-  // Edit comment
+  // EDIT a comment locally and queue UPDATE.
   const editComment = useMutation({
     mutationFn: async ({
       commentId,
@@ -293,73 +155,51 @@ const useTaskDetails = (taskId: string) => {
       commentId: string;
       content: string;
     }) => {
+      if (!taskId) {
+        throw new Error("Task ID is required.");
+      }
+
+      if (!userId) {
+        throw new Error("You must be logged in to edit comments.");
+      }
+
       const trimmedContent = content.trim();
 
       if (!trimmedContent) {
         throw new Error("Comment cannot be empty.");
       }
 
-      const { data, error } = await supabase
-        .from("task_comments")
-        .update({
-          content: trimmedContent,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", commentId)
-        .eq("task_id", taskId)
-        .select()
-        .single();
-
-      if (error) {
-        console.error("EDIT COMMENT ERROR:", error);
-        throw error;
-      }
-
-      await logActivity("comment_edited", {
-        comment_id: commentId,
-      });
-
-      return data;
+      return editCommentLocally(commentId, taskId, userId, trimmedContent);
     },
-
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
-    },
+    onSuccess: invalidateTaskQueries,
   });
 
-  // Delete comment
+  // DELETE a comment locally and queue DELETE.
   const deleteComment = useMutation({
     mutationFn: async (commentId: string) => {
-      const { error } = await supabase
-        .from("task_comments")
-        .delete()
-        .eq("id", commentId)
-        .eq("task_id", taskId);
-
-      if (error) {
-        console.error("DELETE COMMENT ERROR:", error);
-        throw error;
+      if (!taskId) {
+        throw new Error("Task ID is required.");
       }
 
-      await logActivity("comment_deleted", {
-        comment_id: commentId,
-      });
-    },
+      if (!userId) {
+        throw new Error("You must be logged in to delete comments.");
+      }
 
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["tasks", "detail", taskId],
-      });
+      return deleteCommentLocally(commentId, taskId, userId);
     },
+    onSuccess: invalidateTaskQueries,
   });
 
   return {
     ...taskQuery,
+
     updateTaskStatus,
+
     addSubtask,
+    editSubtask,
     toggleSubtask,
+    deleteSubtask,
+
     addComment,
     editComment,
     deleteComment,

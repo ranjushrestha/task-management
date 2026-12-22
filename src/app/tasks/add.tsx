@@ -9,7 +9,7 @@ import useCurrentUserId from "../../../hooks/useCurrentUserId";
 
 const Add = () => {
   const currentUserId = useCurrentUserId();
-  const addTask = useTaskForm();
+  const addTask = useTaskForm(currentUserId);
 
   if (!currentUserId) {
     return (
@@ -38,7 +38,6 @@ const Add = () => {
     </View>
   );
 };
-
 export default Add;
 
 const styles = StyleSheet.create({
