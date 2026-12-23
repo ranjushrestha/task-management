@@ -28,14 +28,32 @@ export async function getPendingOperations(
  * 1. It has no dependency, OR
  * 2. Its dependency has status COMPLETED.
  */
+/**
+ * Retrieves operations that are ready to synchronize.
+ *
+ * Includes:
+ * - New pending operations.
+ * - Failed operations whose retry time has arrived.
+ * - Operations whose parent dependency has completed.
+ *
+ * Only retrieves operations belonging to the authenticated user.
+ */
 export async function getEligibleOperations(
   db: SQLite.SQLiteDatabase,
+  userId: string,
   limit = 50,
 ): Promise<SyncQueueItem[]> {
+  const now = new Date().toISOString();
+
   return db.getAllAsync<SyncQueueItem>(
     `SELECT queue.*
      FROM sync_queue AS queue
      WHERE queue.status = 'PENDING'
+       AND queue.user_id = ?
+       AND (
+         queue.next_retry_at IS NULL
+         OR queue.next_retry_at <= ?
+       )
        AND (
          queue.depends_on_operation_id IS NULL
          OR EXISTS (
@@ -47,6 +65,8 @@ export async function getEligibleOperations(
        )
      ORDER BY queue.created_at ASC
      LIMIT ?`,
+    userId,
+    now,
     limit,
   );
 }

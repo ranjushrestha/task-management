@@ -16,9 +16,9 @@ import {
 } from "react-native";
 
 import { taskSchema } from "../schema/taskSchema";
+import { Subtask } from "../types/subtask.types";
 import type {
   CreateTaskInput,
-  Subtask,
   Task,
   TaskCategory,
   TaskPriority,

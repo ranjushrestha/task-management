@@ -4,61 +4,36 @@ import type { SyncQueueItem } from "./sync.types";
 
 import { logOperationRetried } from "./syncLogger";
 
-const BASE_DELAY_MS = 5_000; // 5 seconds
-const MAX_DELAY_MS = 5 * 60 * 1_000; // 5 minutes
+const BASE_DELAY_MS = 5_000;
+const MAX_DELAY_MS = 5 * 60 * 1_000;
 const MAX_RETRIES = 5;
 
-/**
- * Calculates the delay before the next retry.
- *
- * Retry 1: 5 seconds
- * Retry 2: 10 seconds
- * Retry 3: 20 seconds
- * Retry 4: 40 seconds
- * Retry 5: 80 seconds
- *
- * Delay never exceeds MAX_DELAY_MS.
- */
 export function calculateRetryDelay(retryCount: number): number {
   const safeRetryCount = Math.max(1, retryCount);
 
-  const delay = BASE_DELAY_MS * Math.pow(2, safeRetryCount - 1);
-
-  return Math.min(delay, MAX_DELAY_MS);
+  return Math.min(
+    BASE_DELAY_MS * Math.pow(2, safeRetryCount - 1),
+    MAX_DELAY_MS,
+  );
 }
 
-/**
- * Calculates the next retry timestamp.
- */
 export function calculateNextRetryAt(retryCount: number): string {
-  const delay = calculateRetryDelay(retryCount);
-
-  return new Date(Date.now() + delay).toISOString();
+  return new Date(Date.now() + calculateRetryDelay(retryCount)).toISOString();
 }
 
-/**
- * Determines whether another retry is allowed.
- */
 export function canRetry(retryCount: number): boolean {
   return retryCount < MAX_RETRIES;
 }
 
-/**
- * Schedules a failed operation for retry.
- *
- * Retryable operations return to PENDING.
- * Operations that exceed MAX_RETRIES become FAILED.
- */
 export async function scheduleRetry(
   db: SQLite.SQLiteDatabase,
   operation: SyncQueueItem,
   error: unknown,
 ): Promise<boolean> {
   const nextRetryCount = operation.retry_count + 1;
-
   const now = new Date().toISOString();
+  const errorMessage = getErrorMessage(error);
 
-  // No more retries are allowed.
   if (!canRetry(nextRetryCount)) {
     const result = await db.runAsync(
       `UPDATE sync_queue
@@ -72,7 +47,7 @@ export async function scheduleRetry(
        WHERE id = ?
          AND status = 'PROCESSING'`,
       nextRetryCount,
-      getErrorMessage(error),
+      errorMessage,
       now,
       operation.id,
     );
@@ -81,8 +56,6 @@ export async function scheduleRetry(
   }
 
   const nextRetryAt = calculateNextRetryAt(nextRetryCount);
-
-  const errorMessage = getErrorMessage(error);
 
   const result = await db.runAsync(
     `UPDATE sync_queue
@@ -110,7 +83,13 @@ export async function scheduleRetry(
 }
 
 /**
- * Returns operations whose retry time has arrived.
+ * Retrieves operations that are ready to execute.
+ *
+ * Includes:
+ * - New pending operations with no retry timestamp.
+ * - Failed operations whose retry time has arrived.
+ *
+ * Excludes operations whose parent dependency is incomplete.
  */
 export async function getRetryableOperations(
   db: SQLite.SQLiteDatabase,
@@ -122,8 +101,10 @@ export async function getRetryableOperations(
     `SELECT queue.*
      FROM sync_queue AS queue
      WHERE queue.status = 'PENDING'
-       AND queue.next_retry_at IS NOT NULL
-       AND queue.next_retry_at <= ?
+       AND (
+         queue.next_retry_at IS NULL
+         OR queue.next_retry_at <= ?
+       )
        AND (
          queue.depends_on_operation_id IS NULL
          OR EXISTS (
@@ -133,16 +114,13 @@ export async function getRetryableOperations(
              AND dependency.status = 'COMPLETED'
          )
        )
-     ORDER BY queue.next_retry_at ASC
+     ORDER BY queue.created_at ASC
      LIMIT ?`,
     now,
     limit,
   );
 }
 
-/**
- * Converts unknown errors into readable messages.
- */
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;

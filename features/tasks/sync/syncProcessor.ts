@@ -1,0 +1,585 @@
+import type * as SQLite from "expo-sqlite";
+
+import { supabase } from "../../../lib/supabase";
+import { getTaskDatabase } from "../database/taskDatabase";
+
+import {
+    createRemoteTask,
+    deleteRemoteTask,
+    updateRemoteTask,
+} from "../repositories/taskRemoteRepository";
+
+import {
+    createRemoteSubtask,
+    deleteRemoteSubtask,
+    updateRemoteSubtask,
+} from "../repositories/subtaskRemoteRepository";
+
+import {
+    createRemoteComment,
+    deleteRemoteComment,
+    updateRemoteComment,
+} from "../repositories/commentRemoteRepository";
+
+import type {
+    SyncEntityType,
+    SyncOperationResult,
+    SyncQueueItem,
+    SyncResult,
+} from "./sync.types";
+
+import {
+    getEligibleOperations,
+    markOperationComplete,
+    markOperationProcessing,
+    recoverStuckOperations,
+} from "./syncQueueRepository";
+
+import { scheduleRetry } from "./syncRetry";
+
+import {
+    logOperationCompleted,
+    logOperationFailed,
+    logOperationStarted,
+    logSyncCompleted,
+    logSyncStarted,
+} from "./syncLogger";
+
+const BATCH_SIZE = 50;
+const MAX_RETRIES = 5;
+
+/**
+ * Removes SQLite-only properties and returns only
+ * columns that belong to the corresponding Supabase table.
+ */
+function buildRemotePayload(
+  entityType: SyncEntityType,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  switch (entityType) {
+    case "task":
+      return pickFields(payload, [
+        "id",
+        "user_id",
+        "title",
+        "description",
+        "priority",
+        "status",
+        "category",
+        "due_date",
+        "reminder_at",
+        "estimated_hours",
+        "created_at",
+        "updated_at",
+        "completed_at",
+      ]);
+
+    case "subtask":
+      return pickFields(payload, [
+        "id",
+        "task_id",
+        "title",
+        "is_completed",
+        "created_at",
+        "updated_at",
+      ]);
+
+    case "comment":
+      return pickFields(payload, [
+        "id",
+        "task_id",
+        "user_id",
+        "content",
+        "created_at",
+        "updated_at",
+      ]);
+
+    case "activity":
+      return pickFields(payload, [
+        "id",
+        "task_id",
+        "user_id",
+        "action",
+        "description",
+        "created_at",
+      ]);
+
+    default:
+      throw new Error(`Unsupported entity type: ${entityType}`);
+  }
+}
+
+/**
+ * Picks only allowed properties from an object.
+ */
+function pickFields(
+  source: Record<string, unknown>,
+  allowedFields: string[],
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+
+  for (const field of allowedFields) {
+    if (field in source) {
+      result[field] = source[field];
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Parses the JSON payload stored in SQLite.
+ */
+function parseQueuePayload(operation: SyncQueueItem): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(operation.payload);
+
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw new Error("Queue payload must be a JSON object.");
+    }
+
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(
+      `Invalid payload for operation ${operation.id}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/**
+ * Executes a CREATE operation using the correct remote repository.
+ */
+async function createRemoteEntity(
+  entityType: SyncEntityType,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const remotePayload = buildRemotePayload(entityType, payload);
+
+  switch (entityType) {
+    case "task":
+      await createRemoteTask(
+        remotePayload as Parameters<typeof createRemoteTask>[0],
+      );
+      return;
+
+    case "subtask":
+      await createRemoteSubtask(
+        remotePayload as Parameters<typeof createRemoteSubtask>[0],
+      );
+      return;
+
+    case "comment":
+      await createRemoteComment(
+        remotePayload as Parameters<typeof createRemoteComment>[0],
+      );
+      return;
+
+    case "activity": {
+      const { error } = await supabase
+        .from("task_activity")
+        .upsert(remotePayload, { onConflict: "id" });
+
+      if (error) throw error;
+      return;
+    }
+
+    default:
+      throw new Error(`Unsupported entity type: ${entityType}`);
+  }
+}
+
+/**
+ * Executes an UPDATE operation using the correct remote repository.
+ */
+async function updateRemoteEntity(
+  entityType: SyncEntityType,
+  entityId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const remotePayload = buildRemotePayload(entityType, payload);
+
+  switch (entityType) {
+    case "task": {
+      const { id, user_id, created_at, ...updates } = remotePayload;
+
+      await updateRemoteTask(
+        entityId,
+        updates as Parameters<typeof updateRemoteTask>[1],
+      );
+      return;
+    }
+
+    case "subtask": {
+      const { id, created_at, ...updates } = remotePayload;
+
+      await updateRemoteSubtask(
+        entityId,
+        updates as Parameters<typeof updateRemoteSubtask>[1],
+      );
+      return;
+    }
+
+    case "comment": {
+      const { id, task_id, user_id, created_at, ...updates } = remotePayload;
+
+      await updateRemoteComment(
+        entityId,
+        updates as Parameters<typeof updateRemoteComment>[1],
+      );
+      return;
+    }
+
+    case "activity": {
+      const { id, task_id, user_id, action, description } = remotePayload;
+
+      const { error } = await supabase
+        .from("task_activity")
+        .update({ action, description })
+        .eq("id", entityId);
+
+      if (error) throw error;
+      return;
+    }
+
+    default:
+      throw new Error(`Unsupported entity type: ${entityType}`);
+  }
+}
+
+/**
+ * Executes a DELETE operation using the correct remote repository.
+ */
+async function deleteRemoteEntity(
+  entityType: SyncEntityType,
+  entityId: string,
+): Promise<void> {
+  switch (entityType) {
+    case "task":
+      await deleteRemoteTask(entityId);
+      return;
+
+    case "subtask":
+      await deleteRemoteSubtask(entityId);
+      return;
+
+    case "comment":
+      await deleteRemoteComment(entityId);
+      return;
+
+    case "activity": {
+      const { error } = await supabase
+        .from("task_activity")
+        .delete()
+        .eq("id", entityId);
+
+      if (error) throw error;
+      return;
+    }
+
+    default:
+      throw new Error(`Unsupported entity type: ${entityType}`);
+  }
+}
+
+/**
+ * Sends one queue operation to Supabase.
+ */
+async function executeRemoteOperation(
+  operation: SyncQueueItem,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  switch (operation.operation) {
+    case "CREATE":
+      await createRemoteEntity(operation.entity_type, payload);
+      return;
+
+    case "UPDATE":
+      await updateRemoteEntity(
+        operation.entity_type,
+        operation.entity_id,
+        payload,
+      );
+      return;
+
+    case "DELETE":
+      await deleteRemoteEntity(operation.entity_type, operation.entity_id);
+      return;
+
+    default:
+      throw new Error(`Unsupported operation: ${operation.operation}`);
+  }
+}
+
+/**
+ * Gets the corresponding local SQLite table.
+ */
+function getLocalTable(entityType: SyncEntityType): string {
+  switch (entityType) {
+    case "task":
+      return "tasks";
+
+    case "subtask":
+      return "subtasks";
+
+    case "comment":
+      return "task_comments";
+
+    case "activity":
+      return "task_activity";
+
+    default:
+      throw new Error(`Unsupported entity type: ${entityType}`);
+  }
+}
+
+/**
+ * Updates local synchronization metadata after Supabase confirms
+ * the remote operation.
+ */
+async function updateLocalSyncStatus(
+  db: SQLite.SQLiteDatabase,
+  operation: SyncQueueItem,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const table = getLocalTable(operation.entity_type);
+
+  const payloadVersion =
+    typeof payload.local_version === "number" ? payload.local_version : null;
+
+  if (operation.operation === "DELETE") {
+    if (
+      operation.entity_type === "task" ||
+      operation.entity_type === "subtask"
+    ) {
+      await db.runAsync(
+        `UPDATE ${table}
+         SET
+           sync_status = 'synced',
+           server_version = server_version + 1,
+           last_sync_error = NULL
+         WHERE id = ?`,
+        operation.entity_id,
+      );
+    }
+
+    return;
+  }
+
+  if (payloadVersion !== null) {
+    await db.runAsync(
+      `UPDATE ${table}
+       SET
+         sync_status = CASE
+           WHEN local_version = ? THEN 'synced'
+           ELSE 'pending'
+         END,
+         server_version = server_version + 1,
+         last_sync_error = NULL
+       WHERE id = ?`,
+      payloadVersion,
+      operation.entity_id,
+    );
+
+    return;
+  }
+
+  await db.runAsync(
+    `UPDATE ${table}
+     SET
+       sync_status = 'synced',
+       server_version = server_version + 1,
+       last_sync_error = NULL
+     WHERE id = ?`,
+    operation.entity_id,
+  );
+}
+
+/**
+ * Records a synchronization error on the local entity.
+ */
+async function updateLocalSyncError(
+  db: SQLite.SQLiteDatabase,
+  operation: SyncQueueItem,
+  errorMessage: string,
+  permanentlyFailed: boolean,
+): Promise<void> {
+  const table = getLocalTable(operation.entity_type);
+
+  await db.runAsync(
+    `UPDATE ${table}
+     SET
+       sync_status = ?,
+       last_sync_error = ?
+     WHERE id = ?`,
+    permanentlyFailed ? "failed" : "pending",
+    errorMessage,
+    operation.entity_id,
+  );
+}
+
+/**
+ * Converts an unknown error into a readable string.
+ */
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  if (typeof error === "string") {
+    return error;
+  }
+
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return "Unknown synchronization error";
+  }
+}
+
+/**
+ * Processes one queue operation.
+ */
+export async function processOneOperation(
+  db: SQLite.SQLiteDatabase,
+  operation: SyncQueueItem,
+): Promise<SyncOperationResult> {
+  const claimed = await markOperationProcessing(db, operation.id);
+
+  if (!claimed) {
+    return {
+      success: false,
+      operationId: operation.id,
+      entityType: operation.entity_type,
+      entityId: operation.entity_id,
+      error: "Operation could not be claimed.",
+    };
+  }
+
+  logOperationStarted(
+    operation.id,
+    operation.entity_type,
+    operation.entity_id,
+    operation.operation,
+  );
+
+  try {
+    const payload = parseQueuePayload(operation);
+
+    await executeRemoteOperation(operation, payload);
+
+    // Update local status only after remote confirmation.
+    await updateLocalSyncStatus(db, operation, payload);
+
+    const completed = await markOperationComplete(db, operation.id);
+
+    if (!completed) {
+      throw new Error(
+        "Remote operation succeeded, but the local queue could not be marked completed.",
+      );
+    }
+
+    logOperationCompleted(
+      operation.id,
+      operation.entity_type,
+      operation.entity_id,
+      operation.operation,
+    );
+
+    return {
+      success: true,
+      operationId: operation.id,
+      entityType: operation.entity_type,
+      entityId: operation.entity_id,
+    };
+  } catch (error) {
+    const errorMessage = getErrorMessage(error);
+
+    logOperationFailed(
+      operation.id,
+      operation.entity_type,
+      operation.entity_id,
+      operation.operation,
+      error,
+      operation.retry_count + 1,
+    );
+
+    await scheduleRetry(db, operation, error);
+
+    const permanentlyFailed = operation.retry_count + 1 >= MAX_RETRIES;
+
+    await updateLocalSyncError(db, operation, errorMessage, permanentlyFailed);
+
+    return {
+      success: false,
+      operationId: operation.id,
+      entityType: operation.entity_type,
+      entityId: operation.entity_id,
+      error: errorMessage,
+    };
+  }
+}
+
+/**
+ * Processes all currently eligible queue operations.
+ */
+
+export async function processSyncQueue(): Promise<SyncResult> {
+  const db = await getTaskDatabase();
+  const startedAt = Date.now();
+
+  await recoverStuckOperations(db);
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    throw new Error("Cannot synchronize without an authenticated user.");
+  }
+
+  const result: SyncResult = {
+    total: 0,
+    successful: 0,
+    failed: 0,
+    skipped: 0,
+  };
+
+  logSyncStarted(0);
+
+  // Continue until no more immediately eligible operations exist.
+  while (true) {
+    const operations = await getEligibleOperations(db, user.id, BATCH_SIZE);
+
+    if (operations.length === 0) {
+      break;
+    }
+
+    for (const operation of operations) {
+      result.total += 1;
+
+      const operationResult = await processOneOperation(db, operation);
+
+      if (operationResult.success) {
+        result.successful += 1;
+      } else {
+        result.failed += 1;
+      }
+    }
+  }
+
+  logSyncCompleted(
+    result.successful,
+    result.failed,
+    result.skipped,
+    Date.now() - startedAt,
+  );
+
+  return result;
+}
