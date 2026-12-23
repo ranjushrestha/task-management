@@ -1,6 +1,8 @@
 import { Session } from "@supabase/supabase-js";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { supabase } from "../lib/supabase"; // your initialized Supabase client
+
+import { pullRemoteData } from "../features/tasks/sync/syncPull";
+import { supabase } from "../lib/supabase";
 
 type AuthContextType = {
   session: Session | null;
@@ -14,25 +16,95 @@ const AuthContext = createContext<AuthContextType>({
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [authInitialized, setAuthInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Restore the persisted session and listen for authentication changes.
   useEffect(() => {
-    // 1. Fetch the initial persisted session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setIsLoading(false);
-    });
+    let mounted = true;
 
-    // 2. Listen for sign-in, sign-out, and token refresh events
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setIsLoading(false);
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      if (!mounted) return;
+
+      setSession(newSession);
+      setAuthInitialized(true);
     });
 
-    return () => subscription.unsubscribe();
+    async function initializeAuth() {
+      try {
+        const {
+          data: { session: initialSession },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (error) {
+          throw error;
+        }
+
+        if (!mounted) return;
+
+        setSession((currentSession) => currentSession ?? initialSession);
+        setAuthInitialized(true);
+      } catch (error) {
+        console.error("[AUTH] Session initialization failed:", error);
+
+        if (mounted) {
+          setAuthInitialized(true);
+        }
+      }
+    }
+
+    initializeAuth();
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
+
+  // Download remote data whenever the authenticated user changes.
+  useEffect(() => {
+    if (!authInitialized) return;
+
+    const userId = session?.user.id;
+
+    if (!userId) {
+      setIsLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    async function pullInitialData() {
+      setIsLoading(true);
+
+      try {
+        console.log("[SYNC][PULL] Initial pull started", {
+          userId,
+        });
+
+        const result = await pullRemoteData();
+
+        console.log("[SYNC][PULL] Initial pull completed", result);
+      } catch (error) {
+        console.error("[SYNC][PULL] Initial pull failed:", error);
+
+        // Do not prevent the user from accessing locally stored data.
+      } finally {
+        if (mounted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    pullInitialData();
+
+    return () => {
+      mounted = false;
+    };
+  }, [authInitialized, session?.user.id]);
 
   return (
     <AuthContext.Provider value={{ session, isLoading }}>
@@ -41,5 +113,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Custom hook to consume the context anywhere in your app
 export const useAuth = () => useContext(AuthContext);

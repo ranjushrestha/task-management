@@ -106,3 +106,34 @@ export async function getRemoteTask(
 
   return data as RemoteTaskPayload | null;
 }
+
+export async function getRemoteTasksForUser(
+  userId: string,
+): Promise<RemoteTaskPayload[]> {
+  const pageSize = 1000;
+  let from = 0;
+  const tasks: RemoteTaskPayload[] = [];
+
+  while (true) {
+    const { data, error } = await supabase
+      .from(TASK_TABLE)
+      .select(
+        `id,user_id,title,description,priority,status,category,
+         due_date,reminder_at,estimated_hours,created_at,updated_at,completed_at`,
+      )
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (error) throw error;
+
+    const page = (data ?? []) as RemoteTaskPayload[];
+    tasks.push(...page);
+
+    if (page.length < pageSize) break;
+
+    from += pageSize;
+  }
+
+  return tasks;
+}

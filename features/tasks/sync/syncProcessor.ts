@@ -1,49 +1,49 @@
 import type * as SQLite from "expo-sqlite";
 
+import NetInfo from "@react-native-community/netinfo";
 import { supabase } from "../../../lib/supabase";
 import { getTaskDatabase } from "../database/taskDatabase";
 
 import {
-    createRemoteTask,
-    deleteRemoteTask,
-    updateRemoteTask,
+  createRemoteTask,
+  deleteRemoteTask,
+  updateRemoteTask,
 } from "../repositories/taskRemoteRepository";
 
 import {
-    createRemoteSubtask,
-    deleteRemoteSubtask,
-    updateRemoteSubtask,
+  createRemoteSubtask,
+  deleteRemoteSubtask,
+  updateRemoteSubtask,
 } from "../repositories/subtaskRemoteRepository";
 
 import {
-    createRemoteComment,
-    deleteRemoteComment,
-    updateRemoteComment,
+  createRemoteComment,
+  deleteRemoteComment,
+  updateRemoteComment,
 } from "../repositories/commentRemoteRepository";
 
 import type {
-    SyncEntityType,
-    SyncOperationResult,
-    SyncQueueItem,
-    SyncResult,
+  SyncEntityType,
+  SyncOperationResult,
+  SyncQueueItem,
+  SyncResult,
 } from "./sync.types";
 
 import {
-    getEligibleOperations,
-    markOperationComplete,
-    markOperationProcessing,
-    recoverStuckOperations,
+  getEligibleOperations,
+  markOperationComplete,
+  markOperationProcessing,
+  recoverStuckOperations,
 } from "./syncQueueRepository";
 
-import { scheduleRetry } from "./syncRetry";
-
 import {
-    logOperationCompleted,
-    logOperationFailed,
-    logOperationStarted,
-    logSyncCompleted,
-    logSyncStarted,
+  logOperationCompleted,
+  logOperationFailed,
+  logOperationStarted,
+  logSyncCompleted,
+  logSyncStarted,
 } from "./syncLogger";
+import { scheduleRetry } from "./syncRetry";
 
 const BATCH_SIZE = 50;
 const MAX_RETRIES = 5;
@@ -531,6 +531,24 @@ export async function processOneOperation(
 
 export async function processSyncQueue(): Promise<SyncResult> {
   const db = await getTaskDatabase();
+  const networkState = await NetInfo.fetch();
+
+  const isOnline =
+    networkState.isConnected === true &&
+    networkState.isInternetReachable !== false;
+
+  if (!isOnline) {
+    console.log(
+      "[SyncProcessor] Device is offline. Keeping operations in the queue.",
+    );
+
+    return {
+      total: 0,
+      successful: 0,
+      failed: 0,
+      skipped: 0,
+    };
+  }
   const startedAt = Date.now();
 
   await recoverStuckOperations(db);

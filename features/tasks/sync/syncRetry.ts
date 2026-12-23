@@ -8,6 +8,9 @@ const BASE_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 5 * 60 * 1_000;
 const MAX_RETRIES = 5;
 
+/**
+ * Calculates exponential backoff delay.
+ */
 export function calculateRetryDelay(retryCount: number): number {
   const safeRetryCount = Math.max(1, retryCount);
 
@@ -17,14 +20,25 @@ export function calculateRetryDelay(retryCount: number): number {
   );
 }
 
+/**
+ * Calculates the next retry timestamp.
+ */
 export function calculateNextRetryAt(retryCount: number): string {
   return new Date(Date.now() + calculateRetryDelay(retryCount)).toISOString();
 }
 
+/**
+ * Checks whether another retry is allowed.
+ */
 export function canRetry(retryCount: number): boolean {
   return retryCount < MAX_RETRIES;
 }
 
+/**
+ * Updates a failed queue operation and schedules its retry.
+ *
+ * After MAX_RETRIES, the operation becomes permanently FAILED.
+ */
 export async function scheduleRetry(
   db: SQLite.SQLiteDatabase,
   operation: SyncQueueItem,
@@ -84,12 +98,6 @@ export async function scheduleRetry(
 
 /**
  * Retrieves operations that are ready to execute.
- *
- * Includes:
- * - New pending operations with no retry timestamp.
- * - Failed operations whose retry time has arrived.
- *
- * Excludes operations whose parent dependency is incomplete.
  */
 export async function getRetryableOperations(
   db: SQLite.SQLiteDatabase,
@@ -121,6 +129,9 @@ export async function getRetryableOperations(
   );
 }
 
+/**
+ * Converts an unknown error into a readable message.
+ */
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;

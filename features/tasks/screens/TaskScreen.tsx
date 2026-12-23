@@ -388,7 +388,7 @@ const TaskScreen = () => {
           keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => (
             <View style={styles.listTaskRow}>
-              <View style={styles.completionIndicator}>
+              {/* <View style={styles.completionIndicator}>
                 <Ionicons
                   name={
                     item.status === "completed"
@@ -398,7 +398,7 @@ const TaskScreen = () => {
                   size={23}
                   color={item.status === "completed" ? "#42A982" : "#B5B5C2"}
                 />
-              </View>
+              </View> */}
 
               <View style={styles.taskCardWrapper}>{renderTaskCard(item)}</View>
             </View>

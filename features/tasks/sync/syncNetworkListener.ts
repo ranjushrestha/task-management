@@ -8,107 +8,95 @@ let unsubscribeNetwork: (() => void) | null = null;
 let unsubscribeAppState: (() => void) | null = null;
 
 let isChecking = false;
+let checkRequestedAgain = false;
 
-/**
- * Checks internet connectivity and starts synchronization
- * when the device is online.
- */
 async function checkConnectionAndSync(): Promise<void> {
-  if (isChecking) {
+  if (AppState.currentState !== "active") {
     return;
   }
 
-  if (AppState.currentState !== "active") {
+  if (isChecking) {
+    checkRequestedAgain = true;
     return;
   }
 
   isChecking = true;
 
   try {
-    const networkState = await NetInfo.fetch();
+    do {
+      checkRequestedAgain = false;
 
-    const isOnline =
-      networkState.isConnected === true &&
-      networkState.isInternetReachable !== false;
+      const state = await NetInfo.fetch();
 
-    console.log("[Network] Checking connection:", {
-      isConnected: networkState.isConnected,
-      isInternetReachable: networkState.isInternetReachable,
-      isOnline,
-    });
+      const isOnline =
+        state.isConnected === true && state.isInternetReachable !== false;
 
-    if (!isOnline) {
-      console.log("[Network] Device is offline.");
+      console.log("[Network] Connection:", {
+        isConnected: state.isConnected,
+        isInternetReachable: state.isInternetReachable,
+        isOnline,
+      });
 
-      setSyncOffline();
-      return;
-    }
+      if (!isOnline) {
+        setSyncOffline();
+        continue;
+      }
 
-    console.log("[Network] Online. Checking pending operations...");
+      console.log("[Network] Online. Starting synchronization.");
 
-    const result = await syncNow();
+      const result = await syncNow();
 
-    console.log("[Network] Synchronization result:", result);
-  } catch (error: unknown) {
-    console.error(
-      "[Network] Connection check or synchronization failed:",
-      error,
-    );
+      console.log("[Network] Synchronization result:", result);
+    } while (checkRequestedAgain);
+  } catch (error) {
+    console.error("[Network] Synchronization failed:", error);
   } finally {
     isChecking = false;
+
+    if (checkRequestedAgain && AppState.currentState === "active") {
+      void checkConnectionAndSync();
+    }
   }
 }
 
-/**
- * Starts automatic synchronization listeners.
- */
 export function startSyncNetworkListener(): () => void {
-  // Prevent duplicate listeners.
   if (unsubscribeNetwork) {
     return stopSyncNetworkListener;
   }
 
-  console.log("[Network] Starting automatic sync listener...");
+  console.log("[Network] Starting automatic sync listener.");
 
-  // Check connectivity when the listener starts.
   void checkConnectionAndSync();
 
-  // Listen for network connectivity changes.
   unsubscribeNetwork = NetInfo.addEventListener((state) => {
     const isOnline =
       state.isConnected === true && state.isInternetReachable !== false;
 
-    console.log("[Network] Network state changed:", {
+    console.log("[Network] Network changed:", {
       isConnected: state.isConnected,
       isInternetReachable: state.isInternetReachable,
       isOnline,
     });
 
-    void checkConnectionAndSync();
+    if (isOnline) {
+      void checkConnectionAndSync();
+    } else {
+      setSyncOffline();
+    }
   });
 
-  // Check connectivity when the app returns to the foreground.
-  const appStateSubscription = AppState.addEventListener(
-    "change",
-    (nextAppState) => {
-      if (nextAppState === "active") {
-        console.log("[Network] App became active. Checking connection...");
+  const subscription = AppState.addEventListener("change", (nextState) => {
+    if (nextState === "active") {
+      console.log("[Network] App became active.");
+      void checkConnectionAndSync();
+    }
+  });
 
-        void checkConnectionAndSync();
-      }
-    },
-  );
-
-  unsubscribeAppState = () => {
-    appStateSubscription.remove();
-  };
+  unsubscribeAppState = () => subscription.remove();
 
   return stopSyncNetworkListener;
 }
 
-/**
- * Removes automatic synchronization listeners.
- */
 export function stopSyncNetworkListener(): void {
   unsubscribeNetwork?.();
   unsubscribeNetwork = null;

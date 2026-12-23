@@ -68,7 +68,7 @@ export async function getRemoteSubtasks(
 ): Promise<RemoteSubtaskPayload[]> {
   const { data, error } = await supabase
     .from(SUBTASK_TABLE)
-    .select("id, task_id, title, is_completed, created_at")
+    .select("id, task_id, title, is_completed, created_at, updated_at")
     .eq("task_id", taskId)
     .order("created_at", { ascending: true });
 
@@ -77,4 +77,37 @@ export async function getRemoteSubtasks(
   }
 
   return (data ?? []) as RemoteSubtaskPayload[];
+}
+
+export async function getRemoteSubtasksForTasks(
+  taskIds: string[],
+): Promise<RemoteSubtaskPayload[]> {
+  const results: RemoteSubtaskPayload[] = [];
+  const chunkSize = 100;
+  const pageSize = 1000;
+
+  for (let i = 0; i < taskIds.length; i += chunkSize) {
+    const taskIdChunk = taskIds.slice(i, i + chunkSize);
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from(SUBTASK_TABLE)
+        .select("id,task_id,title,is_completed,created_at,updated_at")
+        .in("task_id", taskIdChunk)
+        .order("created_at", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw error;
+
+      const page = (data ?? []) as RemoteSubtaskPayload[];
+      results.push(...page);
+
+      if (page.length < pageSize) break;
+
+      from += pageSize;
+    }
+  }
+
+  return results;
 }

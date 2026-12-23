@@ -76,3 +76,36 @@ export async function getRemoteComments(
 
   return (data ?? []) as RemoteCommentPayload[];
 }
+
+export async function getRemoteCommentsForTasks(
+  taskIds: string[],
+): Promise<RemoteCommentPayload[]> {
+  const results: RemoteCommentPayload[] = [];
+  const chunkSize = 100;
+  const pageSize = 1000;
+
+  for (let i = 0; i < taskIds.length; i += chunkSize) {
+    const taskIdChunk = taskIds.slice(i, i + chunkSize);
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from(COMMENT_TABLE)
+        .select("id,task_id,user_id,content,created_at,updated_at")
+        .in("task_id", taskIdChunk)
+        .order("created_at", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw error;
+
+      const page = (data ?? []) as RemoteCommentPayload[];
+      results.push(...page);
+
+      if (page.length < pageSize) break;
+
+      from += pageSize;
+    }
+  }
+
+  return results;
+}
