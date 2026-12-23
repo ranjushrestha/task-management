@@ -3,8 +3,8 @@ import type * as SQLite from "expo-sqlite";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
-import { TaskComment } from "../types/comment.types";
-import { Subtask } from "../types/subtask.types";
+import type { TaskComment } from "../types/comment.types";
+import type { Subtask } from "../types/subtask.types";
 import type {
   CreateTaskInput,
   Task,
@@ -13,7 +13,7 @@ import type {
 } from "../types/task.types";
 
 // Task fields that can be edited.
-// Subtasks are managed separately after task creation.
+// Subtasks are reconciled separately.
 type TaskUpdateSubtask = {
   id?: string;
   title: string;
@@ -45,8 +45,10 @@ interface TaskActivityRow {
   created_at: string;
 }
 
+type LocalSubtaskOperation = "CREATE" | "UPDATE" | "DELETE";
+
 // --------------------------------------------------
-// HELPER: QUEUE TASK UPDATE
+// TASK SYNC QUEUE
 // --------------------------------------------------
 
 async function queueTaskUpdate(
@@ -55,7 +57,6 @@ async function queueTaskUpdate(
   userId: string,
   now: string,
 ): Promise<void> {
-  // Check whether task creation is still waiting or processing.
   const taskCreate = await db.getFirstAsync<{
     id: string;
     status: string;
@@ -70,7 +71,7 @@ async function queueTaskUpdate(
     task.id,
   );
 
-  // If CREATE has not started, update its payload instead.
+  // Coalesce UPDATE into an unprocessed CREATE.
   if (taskCreate?.status === "PENDING") {
     await db.runAsync(
       `UPDATE sync_queue
@@ -85,7 +86,6 @@ async function queueTaskUpdate(
     return;
   }
 
-  // Check for an existing pending UPDATE.
   const pendingUpdate = await db.getFirstAsync<{ id: string }>(
     `SELECT id
      FROM sync_queue
@@ -111,7 +111,6 @@ async function queueTaskUpdate(
     return;
   }
 
-  // Otherwise create a new UPDATE operation.
   await db.runAsync(
     `INSERT INTO sync_queue (
       id,
@@ -139,13 +138,14 @@ async function queueTaskUpdate(
   );
 }
 
-type LocalSubtaskOperation = "CREATE" | "UPDATE" | "DELETE";
+// --------------------------------------------------
+// SUBTASK SYNC QUEUE HELPERS
+// --------------------------------------------------
 
-// Find an unfinished CREATE operation for a subtask.
 async function getUnfinishedSubtaskCreate(
   db: SQLite.SQLiteDatabase,
   subtaskId: string,
-) {
+): Promise<{ id: string; status: string } | null> {
   return db.getFirstAsync<{ id: string; status: string }>(
     `SELECT id, status
      FROM sync_queue
@@ -158,7 +158,6 @@ async function getUnfinishedSubtaskCreate(
   );
 }
 
-// Insert a subtask operation into the sync queue.
 async function insertSubtaskQueueOperation(
   db: SQLite.SQLiteDatabase,
   subtask: Subtask,
@@ -166,9 +165,7 @@ async function insertSubtaskQueueOperation(
   operation: LocalSubtaskOperation,
   now: string,
   dependsOnOperationId: string | null = null,
-) {
-  const queueId = Crypto.randomUUID();
-
+): Promise<void> {
   await db.runAsync(
     `INSERT INTO sync_queue (
       id,
@@ -184,7 +181,7 @@ async function insertSubtaskQueueOperation(
       idempotency_key,
       depends_on_operation_id
     ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
-    queueId,
+    Crypto.randomUUID(),
     subtask.id,
     userId,
     operation,
@@ -197,21 +194,21 @@ async function insertSubtaskQueueOperation(
   );
 }
 
-// Queue or coalesce a subtask UPDATE.
 async function queueSubtaskUpdate(
   db: SQLite.SQLiteDatabase,
   subtask: Subtask,
   userId: string,
   now: string,
-) {
+): Promise<void> {
   const unfinishedCreate = await getUnfinishedSubtaskCreate(db, subtask.id);
 
-  // CREATE is still waiting.
-  // Update its payload instead of adding UPDATE.
+  // Update the pending CREATE payload instead of
+  // adding another operation.
   if (unfinishedCreate?.status === "PENDING") {
     await db.runAsync(
       `UPDATE sync_queue
-       SET payload = ?, updated_at = ?
+       SET payload = ?,
+           updated_at = ?
        WHERE id = ?`,
       JSON.stringify(subtask),
       now,
@@ -221,7 +218,6 @@ async function queueSubtaskUpdate(
     return;
   }
 
-  // Coalesce an existing pending UPDATE.
   const pendingUpdate = await db.getFirstAsync<{ id: string }>(
     `SELECT id
      FROM sync_queue
@@ -236,7 +232,8 @@ async function queueSubtaskUpdate(
   if (pendingUpdate) {
     await db.runAsync(
       `UPDATE sync_queue
-       SET payload = ?, updated_at = ?
+       SET payload = ?,
+           updated_at = ?
        WHERE id = ?`,
       JSON.stringify(subtask),
       now,
@@ -246,7 +243,6 @@ async function queueSubtaskUpdate(
     return;
   }
 
-  // Otherwise create a new UPDATE.
   await insertSubtaskQueueOperation(
     db,
     subtask,
@@ -293,7 +289,6 @@ export async function createTaskLocally(
     last_sync_error: null,
   };
 
-  // Prepare initial subtasks with their local sync metadata.
   const subtasks: Subtask[] = (input.subtasks ?? [])
     .map((title) => title.trim())
     .filter(Boolean)
@@ -310,6 +305,7 @@ export async function createTaskLocally(
       server_version: 0,
       server_updated_at: null,
       last_sync_error: null,
+      is_deleted: false,
     }));
 
   await withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
@@ -327,13 +323,13 @@ export async function createTaskLocally(
       task.id,
       task.user_id,
       task.title,
-      task.description ?? null,
+      task.description,
       task.priority,
       task.status,
       task.category,
-      task.due_date ?? null,
-      task.reminder_at ?? null,
-      task.estimated_hours ?? null,
+      task.due_date,
+      task.reminder_at,
+      task.estimated_hours,
       task.created_at,
       task.updated_at,
       task.completed_at,
@@ -357,8 +353,8 @@ export async function createTaskLocally(
       `task:${task.id}:CREATE`,
     );
 
-    // 3. Insert each initial subtask and queue its CREATE.
-    // Each subtask CREATE depends on the parent task CREATE.
+    // 3. Insert subtasks and queue their CREATE operations.
+    // Every subtask CREATE depends on the task CREATE.
     for (const subtask of subtasks) {
       const subtaskQueueId = Crypto.randomUUID();
 
@@ -366,8 +362,9 @@ export async function createTaskLocally(
         `INSERT INTO subtasks (
           id, task_id, title, is_completed,
           created_at, updated_at,
-          sync_status, local_version, server_version
-        ) VALUES (?, ?, ?, 0, ?, ?, 'pending', 1, 0)`,
+          sync_status, local_version, server_version,
+          is_deleted
+        ) VALUES (?, ?, ?, 0, ?, ?, 'pending', 1, 0, 0)`,
         subtask.id,
         subtask.task_id,
         subtask.title,
@@ -442,6 +439,7 @@ export async function getTaskDetailsLocally(
     `SELECT *
      FROM subtasks
      WHERE task_id = ?
+       AND is_deleted = 0
      ORDER BY created_at ASC`,
     taskId,
   );
@@ -462,9 +460,11 @@ export async function getTaskDetailsLocally(
     taskId,
   );
 
+  // Activity descriptions are stored as text.
+  // Do not JSON.parse ordinary text.
   const activity: TaskActivity[] = activityRows.map((item) => ({
     ...item,
-    description: item.description ? JSON.parse(item.description) : null,
+    description: item.description,
   }));
 
   return {
@@ -487,9 +487,7 @@ export async function updateTaskLocally(
   const now = new Date().toISOString();
 
   return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
-    // ---------------------------------------
     // 1. GET EXISTING TASK
-    // ---------------------------------------
 
     const task = await db.getFirstAsync<Task>(
       `SELECT *
@@ -505,9 +503,7 @@ export async function updateTaskLocally(
       throw new Error("Task not found.");
     }
 
-    // ---------------------------------------
     // 2. UPDATE TASK FIELDS
-    // ---------------------------------------
 
     const status = input.status ?? task.status;
 
@@ -562,14 +558,10 @@ export async function updateTaskLocally(
       userId,
     );
 
-    // Queue task UPDATE.
     await queueTaskUpdate(db, updatedTask, userId, now);
 
-    // ---------------------------------------
     // 3. RECONCILE SUBTASKS
-    // ---------------------------------------
 
-    // If subtasks were not supplied, leave them unchanged.
     if (input.subtasks !== undefined) {
       const existingSubtasks = await db.getAllAsync<Subtask>(
         `SELECT *
@@ -589,9 +581,7 @@ export async function updateTaskLocally(
         existingSubtasks.map((item) => [item.id, item]),
       );
 
-      // ---------------------------------------
-      // 3A. ADD NEW SUBTASKS
-      // ---------------------------------------
+      // 3A. FIND PARENT TASK CREATE
 
       const taskCreate = await db.getFirstAsync<{
         id: string;
@@ -607,6 +597,8 @@ export async function updateTaskLocally(
         taskId,
       );
 
+      // 3B. ADD NEW SUBTASKS
+
       for (const item of submittedSubtasks) {
         const title = item.title.trim();
 
@@ -614,7 +606,6 @@ export async function updateTaskLocally(
           continue;
         }
 
-        // No ID means this is a newly added subtask.
         if (!item.id) {
           const newSubtask: Subtask = {
             id: Crypto.randomUUID(),
@@ -623,9 +614,13 @@ export async function updateTaskLocally(
             is_completed: item.is_completed,
             created_at: now,
             updated_at: now,
+
             sync_status: "pending",
             local_version: 1,
             server_version: 0,
+            server_updated_at: null,
+            last_sync_error: null,
+            is_deleted: 0,
           };
 
           await db.runAsync(
@@ -638,8 +633,9 @@ export async function updateTaskLocally(
               updated_at,
               sync_status,
               local_version,
-              server_version
-            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, 0)`,
+              server_version,
+              is_deleted
+            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, 0, 0)`,
             newSubtask.id,
             newSubtask.task_id,
             newSubtask.title,
@@ -648,8 +644,6 @@ export async function updateTaskLocally(
             newSubtask.updated_at,
           );
 
-          // New subtask waits for parent task CREATE
-          // if the parent task has not synced yet.
           await insertSubtaskQueueOperation(
             db,
             newSubtask,
@@ -662,9 +656,7 @@ export async function updateTaskLocally(
           continue;
         }
 
-        // ---------------------------------------
-        // 3B. UPDATE EXISTING SUBTASKS
-        // ---------------------------------------
+        // 3C. UPDATE EXISTING SUBTASKS
 
         const existing = existingById.get(item.id);
 
@@ -676,7 +668,6 @@ export async function updateTaskLocally(
           existing.title !== title ||
           Boolean(existing.is_completed) !== item.is_completed;
 
-        // Don't queue unchanged subtasks.
         if (!hasChanged) {
           continue;
         }
@@ -688,6 +679,8 @@ export async function updateTaskLocally(
           updated_at: now,
           local_version: existing.local_version + 1,
           sync_status: "pending",
+          last_sync_error: null,
+          is_deleted: existing.is_deleted,
         };
 
         await db.runAsync(
@@ -696,7 +689,8 @@ export async function updateTaskLocally(
                is_completed = ?,
                updated_at = ?,
                local_version = ?,
-               sync_status = 'pending'
+               sync_status = 'pending',
+               last_sync_error = NULL
            WHERE id = ?
              AND task_id = ?`,
           updatedSubtask.title,
@@ -710,12 +704,9 @@ export async function updateTaskLocally(
         await queueSubtaskUpdate(db, updatedSubtask, userId, now);
       }
 
-      // ---------------------------------------
-      // 3C. DELETE REMOVED SUBTASKS
-      // ---------------------------------------
+      // 3D. DELETE REMOVED SUBTASKS
 
       for (const existing of existingSubtasks) {
-        // It is still present in the form.
         if (submittedExistingIds.has(existing.id)) {
           continue;
         }
@@ -725,12 +716,12 @@ export async function updateTaskLocally(
           existing.id,
         );
 
-        // CREATE has not started.
-        // Cancel CREATE and remove the local subtask.
+        // If CREATE has not started, cancel it.
         if (unfinishedCreate?.status === "PENDING") {
           await db.runAsync(
             `DELETE FROM sync_queue
-             WHERE id = ?`,
+             WHERE id = ?
+               AND status = 'PENDING'`,
             unfinishedCreate.id,
           );
 
@@ -755,6 +746,16 @@ export async function updateTaskLocally(
           existing.id,
         );
 
+        // Mark the deletion in the queue payload.
+        const deletedSubtask: Subtask = {
+          ...existing,
+          is_deleted: 1,
+          updated_at: now,
+          local_version: existing.local_version + 1,
+          sync_status: "pending",
+          last_sync_error: null,
+        };
+
         // Remove locally so it disappears from the UI.
         await db.runAsync(
           `DELETE FROM subtasks
@@ -765,15 +766,6 @@ export async function updateTaskLocally(
         );
 
         // Queue DELETE.
-        // If CREATE is processing or failed,
-        // DELETE waits for CREATE to finish.
-        const deletedSubtask: Subtask = {
-          ...existing,
-          updated_at: now,
-          local_version: existing.local_version + 1,
-          sync_status: "pending",
-        };
-
         await insertSubtaskQueueOperation(
           db,
           deletedSubtask,
@@ -840,14 +832,16 @@ export async function deleteTaskLocally(
       taskId,
     );
 
-    // Case 1: Task has never been synced and its CREATE
-    // operation has not started processing.
+    // CASE 1:
+    // Task has never synced and CREATE is not processing.
+
     if (
       task.server_version === 0 &&
       (!createOperation || createOperation.status === "PENDING")
     ) {
-      // Remove pending child operations first.
-      // PROCESSING operations must never be cancelled here.
+      // Remove pending child operations.
+      // PROCESSING operations must not be cancelled.
+
       await db.runAsync(
         `DELETE FROM sync_queue
          WHERE entity_type IN ('subtask', 'comment', 'activity')
@@ -864,7 +858,7 @@ export async function deleteTaskLocally(
         taskId,
       );
 
-      // Remove the task CREATE operation.
+      // Remove task CREATE.
       if (createOperation) {
         await db.runAsync(
           `DELETE FROM sync_queue
@@ -874,7 +868,7 @@ export async function deleteTaskLocally(
         );
       }
 
-      // Remove any remaining pending operations for this task.
+      // Remove remaining pending task operations.
       await db.runAsync(
         `DELETE FROM sync_queue
          WHERE entity_type = 'task'
@@ -890,7 +884,7 @@ export async function deleteTaskLocally(
 
       await db.runAsync(`DELETE FROM task_activity WHERE task_id = ?`, taskId);
 
-      // Finally delete the local task.
+      // Finally delete the task.
       await db.runAsync(
         `DELETE FROM tasks
          WHERE id = ?
@@ -902,8 +896,10 @@ export async function deleteTaskLocally(
       return;
     }
 
-    // Case 2: Task has synced, or its CREATE is already processing.
-    // Retain the local row until remote deletion is confirmed.
+    // CASE 2:
+    // Task has synced or CREATE is processing.
+    // Retain the local row until remote deletion succeeds.
+
     await db.runAsync(
       `UPDATE tasks
        SET is_deleted = 1,
@@ -917,14 +913,6 @@ export async function deleteTaskLocally(
       taskId,
       userId,
     );
-
-    const deletedTask = {
-      id: task.id,
-      user_id: task.user_id,
-      is_deleted: 1,
-      updated_at: now,
-      local_version: task.local_version + 1,
-    };
 
     // Avoid duplicate pending DELETE operations.
     const pendingDelete = await db.getFirstAsync<{ id: string }>(
@@ -954,11 +942,21 @@ export async function deleteTaskLocally(
 
     await db.runAsync(
       `INSERT INTO sync_queue (
-        id, entity_type, entity_id, user_id,
-        operation, payload, base_version, status,
-        created_at, updated_at, idempotency_key,
+        id,
+        entity_type,
+        entity_id,
+        user_id,
+        operation,
+        payload,
+        base_version,
+        status,
+        created_at,
+        updated_at,
+        idempotency_key,
         depends_on_operation_id
-      ) VALUES (?, 'task', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?)`,
+      ) VALUES (
+        ?, 'task', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?
+      )`,
       Crypto.randomUUID(),
       taskId,
       userId,
