@@ -3,10 +3,84 @@ import type * as SQLite from "expo-sqlite";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
-import type { Subtask } from "../types/task.types";
+import { insertActivityInTransaction } from "./activityRepository";
+
+import type { TaskActivity } from "../types/activity.types";
+import type { Subtask } from "../types/subtask.types";
 
 // --------------------------------------------------
-// HELPER: QUEUE SUBTASK OPERATION
+// HELPERS
+// --------------------------------------------------
+
+const getNow = () => new Date().toISOString();
+
+/**
+ * Finds an unfinished CREATE operation for a task.
+ */
+async function getUnfinishedTaskCreate(
+  db: SQLite.SQLiteDatabase,
+  taskId: string,
+): Promise<{ id: string } | null> {
+  return db.getFirstAsync<{ id: string }>(
+    `SELECT id
+     FROM sync_queue
+     WHERE entity_type = 'task'
+       AND entity_id = ?
+       AND operation = 'CREATE'
+       AND status != 'COMPLETED'
+     ORDER BY created_at ASC
+     LIMIT 1`,
+    taskId,
+  );
+}
+
+/**
+ * Records a subtask activity inside the current transaction.
+ *
+ * Activity CREATE waits for the parent task CREATE if necessary.
+ */
+async function recordSubtaskActivity(
+  db: SQLite.SQLiteDatabase,
+  {
+    taskId,
+    userId,
+    action,
+    description,
+    now,
+  }: {
+    taskId: string;
+    userId: string;
+    action: string;
+    description: string;
+    now: string;
+  },
+): Promise<void> {
+  const unfinishedTaskCreate = await getUnfinishedTaskCreate(db, taskId);
+
+  const activity: TaskActivity = {
+    id: Crypto.randomUUID(),
+    task_id: taskId,
+    user_id: userId,
+    action,
+    description,
+    created_at: now,
+    sync_status: "pending",
+    local_version: 1,
+    server_version: 0,
+    is_deleted: 0,
+    last_sync_error: null,
+  };
+
+  await insertActivityInTransaction(
+    db,
+    activity,
+    Crypto.randomUUID(),
+    unfinishedTaskCreate?.id,
+  );
+}
+
+// --------------------------------------------------
+// QUEUE SUBTASK OPERATION
 // --------------------------------------------------
 
 async function queueSubtaskOperation(
@@ -15,6 +89,7 @@ async function queueSubtaskOperation(
   userId: string,
   operation: "CREATE" | "UPDATE" | "DELETE",
   now: string,
+  parentTaskCreateOperationId?: string | null,
 ): Promise<void> {
   // If CREATE is pending, update its payload instead.
   const pendingCreate = await db.getFirstAsync<{ id: string }>(
@@ -50,6 +125,7 @@ async function queueSubtaskOperation(
        AND entity_id = ?
        AND operation = 'CREATE'
        AND status != 'COMPLETED'
+     ORDER BY created_at ASC
      LIMIT 1`,
     subtask.id,
   );
@@ -107,7 +183,7 @@ async function queueSubtaskOperation(
     now,
     now,
     `subtask:${subtask.id}:${operation}:${subtask.local_version}`,
-    unfinishedCreate?.id ?? null,
+    unfinishedCreate?.id ?? parentTaskCreateOperationId ?? null,
   );
 }
 
@@ -126,7 +202,7 @@ export async function addSubtaskLocally(
     throw new Error("Subtask title cannot be empty.");
   }
 
-  const now = new Date().toISOString();
+  const now = getNow();
 
   return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
     // Verify that the parent task belongs to this user.
@@ -151,12 +227,12 @@ export async function addSubtaskLocally(
       is_completed: false,
       created_at: now,
       updated_at: now,
-
       sync_status: "pending",
       local_version: 1,
       server_version: 0,
       server_updated_at: null,
       last_sync_error: null,
+      is_deleted: 0,
     };
 
     // Insert locally.
@@ -179,8 +255,30 @@ export async function addSubtaskLocally(
       now,
     );
 
+    // A subtask CREATE must wait for its parent task CREATE.
+    const unfinishedTaskCreate = await getUnfinishedTaskCreate(db, taskId);
+
     // Queue CREATE in the same transaction.
-    await queueSubtaskOperation(db, subtask, userId, "CREATE", now);
+    await queueSubtaskOperation(
+      db,
+      subtask,
+      userId,
+      "CREATE",
+      now,
+      unfinishedTaskCreate?.id,
+    );
+
+    // Record subtask_added activity.
+    await recordSubtaskActivity(db, {
+      taskId,
+      userId,
+      action: "subtask_added",
+      description: JSON.stringify({
+        title: trimmedTitle,
+        subtask_id: subtask.id,
+      }),
+      now,
+    });
 
     return subtask;
   });
@@ -197,6 +295,7 @@ export async function getSubtasksLocally(taskId: string): Promise<Subtask[]> {
     `SELECT *
      FROM subtasks
      WHERE task_id = ?
+       AND is_deleted = 0
      ORDER BY created_at ASC`,
     taskId,
   );
@@ -217,7 +316,7 @@ export async function updateSubtaskLocally(
     throw new Error("Subtask title cannot be empty.");
   }
 
-  const now = new Date().toISOString();
+  const now = getNow();
 
   return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
     const existing = await db.getFirstAsync<Subtask>(
@@ -226,7 +325,8 @@ export async function updateSubtaskLocally(
        JOIN tasks t ON t.id = s.task_id
        WHERE s.id = ?
          AND t.user_id = ?
-         AND t.is_deleted = 0`,
+         AND t.is_deleted = 0
+         AND s.is_deleted = 0`,
       subtaskId,
       userId,
     );
@@ -260,6 +360,20 @@ export async function updateSubtaskLocally(
 
     await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
 
+    // Record subtask_updated activity.
+    await recordSubtaskActivity(db, {
+      taskId: existing.task_id,
+      userId,
+      action: "subtask_updated",
+      description: JSON.stringify({
+        title: trimmedTitle,
+        subtask_id: subtaskId,
+        old_title: existing.title,
+        new_title: trimmedTitle,
+      }),
+      now,
+    });
+
     return subtask;
   });
 }
@@ -273,7 +387,7 @@ export async function toggleSubtaskLocally(
   isCompleted: boolean,
   userId: string,
 ): Promise<Subtask> {
-  const now = new Date().toISOString();
+  const now = getNow();
 
   return withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
     const existing = await db.getFirstAsync<Subtask>(
@@ -282,13 +396,19 @@ export async function toggleSubtaskLocally(
        JOIN tasks t ON t.id = s.task_id
        WHERE s.id = ?
          AND t.user_id = ?
-         AND t.is_deleted = 0`,
+         AND t.is_deleted = 0
+         AND s.is_deleted = 0`,
       subtaskId,
       userId,
     );
 
     if (!existing) {
       throw new Error("Subtask not found.");
+    }
+
+    // Avoid creating duplicate activity for an unchanged value.
+    if (Boolean(existing.is_completed) === isCompleted) {
+      return existing;
     }
 
     const subtask: Subtask = {
@@ -316,6 +436,19 @@ export async function toggleSubtaskLocally(
 
     await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
 
+    // Record completion or reopening activity.
+    await recordSubtaskActivity(db, {
+      taskId: existing.task_id,
+      userId,
+      action: isCompleted ? "subtask_completed" : "subtask_reopened",
+      description: JSON.stringify({
+        title: existing.title,
+        subtask_id: subtaskId,
+        is_completed: isCompleted,
+      }),
+      now,
+    });
+
     return subtask;
   });
 }
@@ -328,7 +461,7 @@ export async function deleteSubtaskLocally(
   subtaskId: string,
   userId: string,
 ): Promise<void> {
-  const now = new Date().toISOString();
+  const now = getNow();
 
   await withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
     const existing = await db.getFirstAsync<Subtask>(
@@ -337,7 +470,8 @@ export async function deleteSubtaskLocally(
        JOIN tasks t ON t.id = s.task_id
        WHERE s.id = ?
          AND t.user_id = ?
-         AND t.is_deleted = 0`,
+         AND t.is_deleted = 0
+         AND s.is_deleted = 0`,
       subtaskId,
       userId,
     );
@@ -345,6 +479,18 @@ export async function deleteSubtaskLocally(
     if (!existing) {
       throw new Error("Subtask not found.");
     }
+
+    // Record deletion before removing or marking the subtask.
+    await recordSubtaskActivity(db, {
+      taskId: existing.task_id,
+      userId,
+      action: "subtask_deleted",
+      description: JSON.stringify({
+        title: existing.title,
+        subtask_id: subtaskId,
+      }),
+      now,
+    });
 
     // If CREATE is still pending, the subtask has never reached Supabase.
     // Cancel its CREATE and remove the local row.
@@ -382,6 +528,7 @@ export async function deleteSubtaskLocally(
       local_version: existing.local_version + 1,
       sync_status: "pending",
       last_sync_error: null,
+      is_deleted: 1,
     };
 
     await db.runAsync(
@@ -389,7 +536,8 @@ export async function deleteSubtaskLocally(
        SET updated_at = ?,
            local_version = ?,
            sync_status = 'pending',
-           last_sync_error = NULL
+           last_sync_error = NULL,
+           is_deleted = 1
        WHERE id = ?`,
       now,
       subtask.local_version,
@@ -430,6 +578,7 @@ export async function deleteSubtaskLocally(
          AND entity_id = ?
          AND operation = 'CREATE'
          AND status != 'COMPLETED'
+       ORDER BY created_at ASC
        LIMIT 1`,
       subtaskId,
     );
@@ -449,7 +598,9 @@ export async function deleteSubtaskLocally(
         updated_at,
         idempotency_key,
         depends_on_operation_id
-      ) VALUES (?, 'subtask', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?)`,
+      ) VALUES (
+        ?, 'subtask', ?, ?, 'DELETE', ?, ?, 'PENDING', ?, ?, ?, ?
+      )`,
       Crypto.randomUUID(),
       subtaskId,
       userId,

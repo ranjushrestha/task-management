@@ -2,6 +2,10 @@ import * as Crypto from "expo-crypto";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
+import { insertActivityInTransaction } from "./activityRepository";
+
+import type { TaskActivity } from "../types/activity.types";
+
 interface LocalComment {
   id: string;
   task_id: string;
@@ -16,6 +20,8 @@ interface LocalComment {
 
 type QueueOperation = "CREATE" | "UPDATE" | "DELETE";
 
+type TaskDatabase = Awaited<ReturnType<typeof getTaskDatabase>>;
+
 const createId = () => Crypto.randomUUID();
 
 const getNow = () => new Date().toISOString();
@@ -24,7 +30,7 @@ const getNow = () => new Date().toISOString();
  * Finds an unfinished CREATE operation for an entity.
  */
 const getUnfinishedCreate = async (
-  db: Awaited<ReturnType<typeof getTaskDatabase>>,
+  db: TaskDatabase,
   entityType: "task" | "comment",
   entityId: string,
 ) => {
@@ -37,7 +43,54 @@ const getUnfinishedCreate = async (
        AND status != 'COMPLETED'
      ORDER BY created_at ASC
      LIMIT 1`,
-    [entityType, entityId],
+    entityType,
+    entityId,
+  );
+};
+
+/**
+ * Records a comment activity inside the current transaction.
+ *
+ * The activity waits for its parent task CREATE operation
+ * if the task has not synced yet.
+ */
+const recordCommentActivity = async (
+  db: TaskDatabase,
+  {
+    taskId,
+    userId,
+    action,
+    description,
+    now,
+  }: {
+    taskId: string;
+    userId: string;
+    action: string;
+    description: string;
+    now: string;
+  },
+): Promise<void> => {
+  const unfinishedTaskCreate = await getUnfinishedCreate(db, "task", taskId);
+
+  const activity: TaskActivity = {
+    id: createId(),
+    task_id: taskId,
+    user_id: userId,
+    action,
+    description,
+    created_at: now,
+    sync_status: "pending",
+    local_version: 1,
+    server_version: 0,
+    is_deleted: 0,
+    last_sync_error: null,
+  };
+
+  await insertActivityInTransaction(
+    db,
+    activity,
+    createId(),
+    unfinishedTaskCreate?.id,
   );
 };
 
@@ -45,7 +98,7 @@ const getUnfinishedCreate = async (
  * Adds an operation to the sync queue.
  */
 const insertQueueOperation = async (
-  db: Awaited<ReturnType<typeof getTaskDatabase>>,
+  db: TaskDatabase,
   {
     entityId,
     userId,
@@ -61,7 +114,7 @@ const insertQueueOperation = async (
     baseVersion: number;
     dependsOnOperationId?: string | null;
   },
-) => {
+): Promise<void> => {
   const now = getNow();
 
   await db.runAsync(
@@ -83,19 +136,20 @@ const insertQueueOperation = async (
       depends_on_operation_id,
       processing_started_at,
       completed_at
-    ) VALUES (?, 'comment', ?, ?, ?, ?, ?, 'PENDING', 0, NULL, ?, ?, NULL, ?, ?, NULL, NULL)`,
-    [
-      createId(),
-      entityId,
-      userId,
-      operation,
-      JSON.stringify(payload),
-      baseVersion,
-      now,
-      now,
-      `${operation.toLowerCase()}_comment_${entityId}_${createId()}`,
-      dependsOnOperationId,
-    ],
+    ) VALUES (
+      ?, 'comment', ?, ?, ?, ?, ?, 'PENDING',
+      0, NULL, ?, ?, NULL, ?, ?, NULL, NULL
+    )`,
+    createId(),
+    entityId,
+    userId,
+    operation,
+    JSON.stringify(payload),
+    baseVersion,
+    now,
+    now,
+    `${operation.toLowerCase()}_comment_${entityId}_${createId()}`,
+    dependsOnOperationId,
   );
 };
 
@@ -106,9 +160,9 @@ const insertQueueOperation = async (
  * Otherwise, coalesce an existing pending UPDATE.
  */
 const queueCommentUpdate = async (
-  db: Awaited<ReturnType<typeof getTaskDatabase>>,
+  db: TaskDatabase,
   comment: LocalComment,
-) => {
+): Promise<void> => {
   const unfinishedCreate = await getUnfinishedCreate(db, "comment", comment.id);
 
   const payload = JSON.stringify(comment);
@@ -121,7 +175,9 @@ const queueCommentUpdate = async (
       `UPDATE sync_queue
        SET payload = ?, updated_at = ?
        WHERE id = ?`,
-      [payload, now, unfinishedCreate.id],
+      payload,
+      now,
+      unfinishedCreate.id,
     );
 
     return;
@@ -137,7 +193,7 @@ const queueCommentUpdate = async (
        AND status = 'PENDING'
      ORDER BY created_at DESC
      LIMIT 1`,
-    [comment.id],
+    comment.id,
   );
 
   if (existingUpdate) {
@@ -145,7 +201,9 @@ const queueCommentUpdate = async (
       `UPDATE sync_queue
        SET payload = ?, updated_at = ?
        WHERE id = ?`,
-      [payload, now, existingUpdate.id],
+      payload,
+      now,
+      existingUpdate.id,
     );
 
     return;
@@ -164,7 +222,8 @@ const queueCommentUpdate = async (
 /**
  * ADD COMMENT LOCALLY
  *
- * Inserts the comment and queues CREATE in one transaction.
+ * Inserts the comment, queues CREATE, and records activity
+ * in one transaction.
  */
 export const addCommentLocally = async (
   taskId: string,
@@ -177,16 +236,15 @@ export const addCommentLocally = async (
     throw new Error("Comment cannot be empty.");
   }
 
-  const db = await getTaskDatabase();
-
-  return withTaskTransaction(async () => {
+  return withTaskTransaction(async (db) => {
     const task = await db.getFirstAsync<{ id: string }>(
       `SELECT id
        FROM tasks
        WHERE id = ?
          AND user_id = ?
          AND is_deleted = 0`,
-      [taskId, userId],
+      taskId,
+      userId,
     );
 
     if (!task) {
@@ -220,21 +278,19 @@ export const addCommentLocally = async (
         local_version,
         server_version
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        comment.id,
-        comment.task_id,
-        comment.user_id,
-        comment.content,
-        comment.created_at,
-        comment.updated_at,
-        comment.sync_status,
-        comment.local_version,
-        comment.server_version,
-      ],
+      comment.id,
+      comment.task_id,
+      comment.user_id,
+      comment.content,
+      comment.created_at,
+      comment.updated_at,
+      comment.sync_status,
+      comment.local_version,
+      comment.server_version,
     );
 
     // If the parent task is not synced yet,
-    // the comment CREATE must wait for the task CREATE.
+    // comment CREATE must wait for task CREATE.
     const unfinishedTaskCreate = await getUnfinishedCreate(db, "task", taskId);
 
     await insertQueueOperation(db, {
@@ -246,6 +302,18 @@ export const addCommentLocally = async (
       dependsOnOperationId: unfinishedTaskCreate?.id ?? null,
     });
 
+    // Record comment_added activity.
+    await recordCommentActivity(db, {
+      taskId,
+      userId,
+      action: "comment_added",
+      description: JSON.stringify({
+        title: trimmedContent,
+        comment_id: comment.id,
+      }),
+      now,
+    });
+
     return comment;
   });
 };
@@ -253,7 +321,8 @@ export const addCommentLocally = async (
 /**
  * EDIT COMMENT LOCALLY
  *
- * Updates SQLite and queues UPDATE in one transaction.
+ * Updates SQLite, queues UPDATE, and records activity
+ * in one transaction.
  */
 export const editCommentLocally = async (
   commentId: string,
@@ -267,16 +336,16 @@ export const editCommentLocally = async (
     throw new Error("Comment cannot be empty.");
   }
 
-  const db = await getTaskDatabase();
-
-  return withTaskTransaction(async () => {
+  return withTaskTransaction(async (db) => {
     const existing = await db.getFirstAsync<LocalComment>(
       `SELECT *
        FROM task_comments
        WHERE id = ?
          AND task_id = ?
          AND user_id = ?`,
-      [commentId, taskId, userId],
+      commentId,
+      taskId,
+      userId,
     );
 
     if (!existing) {
@@ -302,17 +371,29 @@ export const editCommentLocally = async (
        WHERE id = ?
          AND task_id = ?
          AND user_id = ?`,
-      [
-        updatedComment.content,
-        updatedComment.updated_at,
-        updatedComment.local_version,
-        commentId,
-        taskId,
-        userId,
-      ],
+      updatedComment.content,
+      updatedComment.updated_at,
+      updatedComment.local_version,
+      commentId,
+      taskId,
+      userId,
     );
 
     await queueCommentUpdate(db, updatedComment);
+
+    // Record comment_updated activity.
+    await recordCommentActivity(db, {
+      taskId,
+      userId,
+      action: "comment_updated",
+      description: JSON.stringify({
+        title: trimmedContent,
+        comment_id: commentId,
+        old_content: existing.content,
+        new_content: trimmedContent,
+      }),
+      now,
+    });
 
     return updatedComment;
   });
@@ -321,23 +402,24 @@ export const editCommentLocally = async (
 /**
  * DELETE COMMENT LOCALLY
  *
- * Removes the comment from SQLite and queues DELETE.
+ * Removes the comment from SQLite, queues DELETE when needed,
+ * and records activity in one transaction.
  */
 export const deleteCommentLocally = async (
   commentId: string,
   taskId: string,
   userId: string,
 ): Promise<void> => {
-  const db = await getTaskDatabase();
-
-  await withTaskTransaction(async () => {
+  await withTaskTransaction(async (db) => {
     const existing = await db.getFirstAsync<LocalComment>(
       `SELECT *
        FROM task_comments
        WHERE id = ?
          AND task_id = ?
          AND user_id = ?`,
-      [commentId, taskId, userId],
+      commentId,
+      taskId,
+      userId,
     );
 
     if (!existing) {
@@ -350,19 +432,31 @@ export const deleteCommentLocally = async (
       commentId,
     );
 
+    // Record the deletion before removing the comment.
+    await recordCommentActivity(db, {
+      taskId,
+      userId,
+      action: "comment_deleted",
+      description: JSON.stringify({
+        title: existing.content,
+        comment_id: commentId,
+      }),
+      now: getNow(),
+    });
+
     // If CREATE is still pending, it has not been sent.
     // Cancel CREATE and remove the local comment.
     if (unfinishedCreate?.status === "PENDING") {
       await db.runAsync(
         `DELETE FROM sync_queue
          WHERE id = ?`,
-        [unfinishedCreate.id],
+        unfinishedCreate.id,
       );
 
       await db.runAsync(
         `DELETE FROM task_comments
          WHERE id = ?`,
-        [commentId],
+        commentId,
       );
 
       return;
@@ -375,14 +469,14 @@ export const deleteCommentLocally = async (
          AND entity_id = ?
          AND operation = 'UPDATE'
          AND status = 'PENDING'`,
-      [commentId],
+      commentId,
     );
 
     // Remove locally so it disappears from the UI immediately.
     await db.runAsync(
       `DELETE FROM task_comments
        WHERE id = ?`,
-      [commentId],
+      commentId,
     );
 
     // Queue DELETE. If CREATE is processing or failed,

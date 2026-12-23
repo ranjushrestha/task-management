@@ -28,6 +28,7 @@ const STATUS_OPTIONS: {
 ];
 
 const ACTION_LABELS: Record<string, string> = {
+  task_created: "Created task",
   status_changed: "Changed task status",
   subtask_added: "Added a subtask",
   subtask_completed: "Completed a subtask",
@@ -37,11 +38,45 @@ const ACTION_LABELS: Record<string, string> = {
   comment_deleted: "Deleted a comment",
 };
 
+interface ActivityDescription {
+  old_status?: string;
+  new_status?: string;
+  title?: string;
+}
+
+const parseActivityDescription = (
+  value: string | null | undefined,
+): ActivityDescription => {
+  if (!value) {
+    return {};
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+    ) {
+      return parsed as ActivityDescription;
+    }
+
+    return {};
+  } catch {
+    // A description may be ordinary text instead of JSON.
+    return {
+      title: value,
+    };
+  }
+};
+
 const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const deleteTask = useTaskDelete();
   const currentUserId = useCurrentUserId();
+
   const {
     data,
     isLoading,
@@ -98,10 +133,15 @@ const TaskDetailsScreen = () => {
           style: "destructive",
           onPress: async () => {
             try {
+              if (!currentUserId) {
+                throw new Error("User is not authenticated.");
+              }
+
               await deleteTask.mutateAsync({
                 taskId: id,
-                userId: currentUserId ?? "",
+                userId: currentUserId,
               });
+
               router.replace("/(tabs)/task");
             } catch (error) {
               console.error("DELETE TASK ERROR:", error);
@@ -126,6 +166,7 @@ const TaskDetailsScreen = () => {
     updateTaskStatus.mutate(status, {
       onError: (error) => {
         console.error("TASK STATUS UPDATE ERROR:", error);
+
         Alert.alert("Error", "Could not update task status. Please try again.");
       },
     });
@@ -146,6 +187,7 @@ const TaskDetailsScreen = () => {
       },
       onError: (error) => {
         console.error("ADD SUBTASK ERROR:", error);
+
         Alert.alert("Error", "Could not add subtask. Please try again.");
       },
     });
@@ -161,6 +203,7 @@ const TaskDetailsScreen = () => {
       {
         onError: (error) => {
           console.error("SUBTASK UPDATE ERROR:", error);
+
           Alert.alert("Error", "Could not update subtask.");
         },
       },
@@ -182,6 +225,7 @@ const TaskDetailsScreen = () => {
       },
       onError: (error) => {
         console.error("ADD COMMENT ERROR:", error);
+
         Alert.alert("Error", "Could not add comment.");
       },
     });
@@ -219,6 +263,7 @@ const TaskDetailsScreen = () => {
         },
         onError: (error) => {
           console.error("EDIT COMMENT ERROR:", error);
+
           Alert.alert("Error", "Could not edit comment.");
         },
       },
@@ -239,6 +284,7 @@ const TaskDetailsScreen = () => {
             deleteComment.mutate(commentId, {
               onError: (error) => {
                 console.error("DELETE COMMENT ERROR:", error);
+
                 Alert.alert("Error", "Could not delete comment.");
               },
             });
@@ -250,11 +296,15 @@ const TaskDetailsScreen = () => {
 
   // Format date
   const formatDate = (date: string | null | undefined) => {
-    if (!date) return "Not set";
+    if (!date) {
+      return "Not set";
+    }
 
     const parsedDate = new Date(date);
 
-    if (isNaN(parsedDate.getTime())) return "Not set";
+    if (isNaN(parsedDate.getTime())) {
+      return "Not set";
+    }
 
     return parsedDate.toLocaleString();
   };
@@ -266,9 +316,17 @@ const TaskDetailsScreen = () => {
 
   // Activity icon
   const getActivityIcon = (action: string): keyof typeof Ionicons.glyphMap => {
-    if (action === "status_changed") return "sync-outline";
-    if (action.startsWith("subtask")) return "checkbox-outline";
-    if (action.startsWith("comment")) return "chatbubble-outline";
+    if (action === "status_changed") {
+      return "sync-outline";
+    }
+
+    if (action.startsWith("subtask")) {
+      return "checkbox-outline";
+    }
+
+    if (action.startsWith("comment")) {
+      return "chatbubble-outline";
+    }
 
     return "time-outline";
   };
@@ -484,8 +542,7 @@ const TaskDetailsScreen = () => {
           )}
 
           {/* Add Subtask */}
-          {/* 
-          <View style={styles.addSubtaskContainer}>
+          {/* <View style={styles.addSubtaskContainer}>
             <TextInput
               value={subtaskText}
               onChangeText={setSubtaskText}
@@ -515,8 +572,7 @@ const TaskDetailsScreen = () => {
                 </>
               )}
             </Pressable>
-          </View>
-          */}
+          </View> */}
         </View>
 
         {/* Comments */}
@@ -666,7 +722,8 @@ const TaskDetailsScreen = () => {
             <Text style={styles.emptyText}>No activity recorded yet.</Text>
           ) : (
             activity.map((item, index) => {
-              const description = item.description ?? {};
+              // description is stored as a JSON string in SQLite.
+              const description = parseActivityDescription(item.description);
 
               const actionText =
                 ACTION_LABELS[item.action] ?? item.action.replace(/_/g, " ");
@@ -692,21 +749,15 @@ const TaskDetailsScreen = () => {
 
                     {item.action === "status_changed" && (
                       <Text style={styles.activityDescription}>
-                        {String(description.old_status ?? "").replace(
-                          /_/g,
-                          " ",
-                        )}
+                        {formatStatus(description.old_status ?? "unknown")}
                         {" → "}
-                        {String(description.new_status ?? "").replace(
-                          /_/g,
-                          " ",
-                        )}
+                        {formatStatus(description.new_status ?? "unknown")}
                       </Text>
                     )}
 
                     {!!description.title && (
                       <Text style={styles.activityDescription}>
-                        {String(description.title)}
+                        {description.title}
                       </Text>
                     )}
 

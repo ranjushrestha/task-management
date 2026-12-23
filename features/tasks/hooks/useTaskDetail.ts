@@ -28,13 +28,14 @@ const useTaskDetails = (taskId: string) => {
 
   // Refresh task details and task list after local mutations.
   const invalidateTaskQueries = async () => {
-    await queryClient.invalidateQueries({
-      queryKey: ["tasks", "detail", taskId],
-    });
-
-    await queryClient.invalidateQueries({
-      queryKey: ["tasks", "list", userId],
-    });
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["tasks", "detail", taskId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["tasks", "list", userId],
+      }),
+    ]);
   };
 
   // READ task, subtasks, comments and activity from SQLite.
@@ -45,6 +46,7 @@ const useTaskDetails = (taskId: string) => {
   });
 
   // UPDATE task status locally and queue it for sync.
+  // Activity creation should happen inside this repository transaction.
   const updateTaskStatus = useMutation({
     mutationFn: async (status: TaskStatus) => {
       if (!taskId) {
@@ -61,6 +63,7 @@ const useTaskDetails = (taskId: string) => {
   });
 
   // ADD a subtask locally and queue CREATE.
+  // Activity creation should happen inside this repository transaction.
   const addSubtask = useMutation({
     mutationFn: async (title: string) => {
       if (!taskId) {
@@ -71,7 +74,13 @@ const useTaskDetails = (taskId: string) => {
         throw new Error("User is not authenticated.");
       }
 
-      return addSubtaskLocally(taskId, title, userId);
+      const trimmedTitle = title.trim();
+
+      if (!trimmedTitle) {
+        throw new Error("Subtask title cannot be empty.");
+      }
+
+      return addSubtaskLocally(taskId, trimmedTitle, userId);
     },
     onSuccess: invalidateTaskQueries,
   });
@@ -89,7 +98,13 @@ const useTaskDetails = (taskId: string) => {
         throw new Error("User is not authenticated.");
       }
 
-      return updateSubtaskLocally(subtaskId, title, userId);
+      const trimmedTitle = title.trim();
+
+      if (!trimmedTitle) {
+        throw new Error("Subtask title cannot be empty.");
+      }
+
+      return updateSubtaskLocally(subtaskId, trimmedTitle, userId);
     },
     onSuccess: invalidateTaskQueries,
   });

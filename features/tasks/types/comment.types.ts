@@ -15,6 +15,7 @@ export interface TaskComment {
   sync_status: LocalSyncStatus;
   local_version: number;
   server_version: number;
+  server_updated_at: string | null;
   is_deleted: number;
   last_sync_error: string | null;
 }

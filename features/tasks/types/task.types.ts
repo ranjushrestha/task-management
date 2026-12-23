@@ -67,12 +67,3 @@ export type TaskUpdatePayload = Partial<
     | "completed_at"
   >
 >;
-
-export interface TaskActivity {
-  id: string;
-  task_id: string;
-  user_id: string;
-  action: string;
-  description: string;
-  created_at: string;
-}

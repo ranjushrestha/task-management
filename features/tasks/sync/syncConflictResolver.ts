@@ -1,0 +1,142 @@
+import type { SyncEntityType } from "./sync.types";
+
+import { logConflictDetected, logConflictResolved } from "./syncLogger";
+
+export type ConflictResolutionStrategy =
+  | "LOCAL_WINS"
+  | "SERVER_WINS"
+  | "MANUAL";
+
+export interface SyncConflict {
+  entityType: SyncEntityType;
+  entityId: string;
+
+  localVersion: number;
+  serverVersion: number;
+  baseVersion: number;
+
+  localData: Record<string, unknown>;
+  serverData: Record<string, unknown>;
+}
+
+export interface ConflictResolutionResult {
+  strategy: ConflictResolutionStrategy;
+  resolved: boolean;
+  data: Record<string, unknown> | null;
+  message: string;
+}
+
+/**
+ * Checks whether a local record conflicts with the server record.
+ *
+ * A conflict exists when the server version has changed
+ * since the local operation was created.
+ */
+export function hasConflict(
+  baseVersion: number,
+  serverVersion: number,
+): boolean {
+  return serverVersion > baseVersion;
+}
+
+/**
+ * Resolves a synchronization conflict using the selected strategy.
+ */
+export function resolveConflict(
+  conflict: SyncConflict,
+  strategy: ConflictResolutionStrategy,
+): ConflictResolutionResult {
+  logConflictDetected(
+    conflict.entityType,
+    conflict.entityId,
+    conflict.baseVersion,
+    conflict.serverVersion,
+  );
+
+  switch (strategy) {
+    case "LOCAL_WINS":
+      return resolveLocalWins(conflict);
+
+    case "SERVER_WINS":
+      return resolveServerWins(conflict);
+
+    case "MANUAL":
+      return resolveManual(conflict);
+
+    default:
+      return {
+        strategy,
+        resolved: false,
+        data: null,
+        message: "Unsupported conflict resolution strategy",
+      };
+  }
+}
+
+/**
+ * Keeps the local data and prepares it for another server update.
+ */
+function resolveLocalWins(conflict: SyncConflict): ConflictResolutionResult {
+  logConflictResolved(conflict.entityType, conflict.entityId, "LOCAL_WINS");
+
+  return {
+    strategy: "LOCAL_WINS",
+    resolved: true,
+    data: conflict.localData,
+    message: "Local data selected",
+  };
+}
+
+/**
+ * Keeps the latest server data.
+ */
+function resolveServerWins(conflict: SyncConflict): ConflictResolutionResult {
+  logConflictResolved(conflict.entityType, conflict.entityId, "SERVER_WINS");
+
+  return {
+    strategy: "SERVER_WINS",
+    resolved: true,
+    data: conflict.serverData,
+    message: "Server data selected",
+  };
+}
+
+/**
+ * Does not automatically choose either version.
+ * The application must ask the user to resolve the conflict.
+ */
+function resolveManual(conflict: SyncConflict): ConflictResolutionResult {
+  return {
+    strategy: "MANUAL",
+    resolved: false,
+    data: null,
+    message: "Manual conflict resolution required",
+  };
+}
+
+/**
+ * Creates a conflict object from local and server records.
+ */
+export function createSyncConflict(
+  entityType: SyncEntityType,
+  entityId: string,
+  baseVersion: number,
+  localVersion: number,
+  serverVersion: number,
+  localData: Record<string, unknown>,
+  serverData: Record<string, unknown>,
+): SyncConflict | null {
+  if (!hasConflict(baseVersion, serverVersion)) {
+    return null;
+  }
+
+  return {
+    entityType,
+    entityId,
+    baseVersion,
+    localVersion,
+    serverVersion,
+    localData,
+    serverData,
+  };
+}

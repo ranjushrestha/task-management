@@ -3,14 +3,11 @@ import type * as SQLite from "expo-sqlite";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
+import type { TaskActivity } from "../types/activity.types";
 import type { TaskComment } from "../types/comment.types";
 import type { Subtask } from "../types/subtask.types";
-import type {
-  CreateTaskInput,
-  Task,
-  TaskActivity,
-  TaskStatus,
-} from "../types/task.types";
+import type { CreateTaskInput, Task, TaskStatus } from "../types/task.types";
+import { insertActivityInTransaction } from "./activityRepository";
 
 // Task fields that can be edited.
 // Subtasks are reconciled separately.
@@ -36,16 +33,34 @@ export interface TaskDetails {
   activity: TaskActivity[];
 }
 
-interface TaskActivityRow {
-  id: string;
-  task_id: string;
-  user_id: string;
-  action: string;
-  description: string | null;
-  created_at: string;
-}
-
 type LocalSubtaskOperation = "CREATE" | "UPDATE" | "DELETE";
+
+// --------------------------------------------------
+// ACTIVITY HELPER
+// --------------------------------------------------
+
+function createLocalActivity(
+  taskId: string,
+  userId: string,
+  action: string,
+  description: string,
+  now: string,
+): TaskActivity {
+  return {
+    id: Crypto.randomUUID(),
+    task_id: taskId,
+    user_id: userId,
+    action,
+    description,
+    created_at: now,
+
+    sync_status: "pending",
+    local_version: 1,
+    server_version: 0,
+    is_deleted: 0,
+    last_sync_error: null,
+  };
+}
 
 // --------------------------------------------------
 // TASK SYNC QUEUE
@@ -304,8 +319,8 @@ export async function createTaskLocally(
       local_version: 1,
       server_version: 0,
       server_updated_at: null,
+      is_deleted: 0,
       last_sync_error: null,
-      is_deleted: false,
     }));
 
   await withTaskTransaction(async (db: SQLite.SQLiteDatabase) => {
@@ -353,7 +368,24 @@ export async function createTaskLocally(
       `task:${task.id}:CREATE`,
     );
 
-    // 3. Insert subtasks and queue their CREATE operations.
+    // 3. Create task_created activity locally.
+    // Its CREATE operation depends on the task CREATE.
+    const activity = createLocalActivity(
+      task.id,
+      userId,
+      "task_created",
+      JSON.stringify({ title: task.title }),
+      now,
+    );
+
+    await insertActivityInTransaction(
+      db,
+      activity,
+      Crypto.randomUUID(),
+      taskQueueId,
+    );
+
+    // 4. Insert subtasks and queue their CREATE operations.
     // Every subtask CREATE depends on the task CREATE.
     for (const subtask of subtasks) {
       const subtaskQueueId = Crypto.randomUUID();
@@ -452,20 +484,14 @@ export async function getTaskDetailsLocally(
     taskId,
   );
 
-  const activityRows = await db.getAllAsync<TaskActivityRow>(
+  const activity = await db.getAllAsync<TaskActivity>(
     `SELECT *
      FROM task_activity
      WHERE task_id = ?
+       AND is_deleted = 0
      ORDER BY created_at DESC`,
     taskId,
   );
-
-  // Activity descriptions are stored as text.
-  // Do not JSON.parse ordinary text.
-  const activity: TaskActivity[] = activityRows.map((item) => ({
-    ...item,
-    description: item.description,
-  }));
 
   return {
     task,
@@ -560,7 +586,42 @@ export async function updateTaskLocally(
 
     await queueTaskUpdate(db, updatedTask, userId, now);
 
-    // 3. RECONCILE SUBTASKS
+    // 3. RECORD STATUS CHANGE ACTIVITY
+
+    if (task.status !== updatedTask.status) {
+      const activity = createLocalActivity(
+        taskId,
+        userId,
+        "status_changed",
+        JSON.stringify({
+          old_status: task.status,
+          new_status: updatedTask.status,
+        }),
+        now,
+      );
+
+      // If task CREATE has not synced, activity CREATE
+      // must wait until the task exists remotely.
+      const taskCreate = await db.getFirstAsync<{ id: string }>(
+        `SELECT id
+         FROM sync_queue
+         WHERE entity_type = 'task'
+           AND entity_id = ?
+           AND operation = 'CREATE'
+           AND status != 'COMPLETED'
+         LIMIT 1`,
+        taskId,
+      );
+
+      await insertActivityInTransaction(
+        db,
+        activity,
+        Crypto.randomUUID(),
+        taskCreate?.id,
+      );
+    }
+
+    // 4. RECONCILE SUBTASKS
 
     if (input.subtasks !== undefined) {
       const existingSubtasks = await db.getAllAsync<Subtask>(
@@ -581,7 +642,7 @@ export async function updateTaskLocally(
         existingSubtasks.map((item) => [item.id, item]),
       );
 
-      // 3A. FIND PARENT TASK CREATE
+      // 4A. FIND PARENT TASK CREATE
 
       const taskCreate = await db.getFirstAsync<{
         id: string;
@@ -597,7 +658,7 @@ export async function updateTaskLocally(
         taskId,
       );
 
-      // 3B. ADD NEW SUBTASKS
+      // 4B. ADD NEW SUBTASKS
 
       for (const item of submittedSubtasks) {
         const title = item.title.trim();
@@ -656,7 +717,7 @@ export async function updateTaskLocally(
           continue;
         }
 
-        // 3C. UPDATE EXISTING SUBTASKS
+        // 4C. UPDATE EXISTING SUBTASKS
 
         const existing = existingById.get(item.id);
 
@@ -704,7 +765,7 @@ export async function updateTaskLocally(
         await queueSubtaskUpdate(db, updatedSubtask, userId, now);
       }
 
-      // 3D. DELETE REMOVED SUBTASKS
+      // 4D. DELETE REMOVED SUBTASKS
 
       for (const existing of existingSubtasks) {
         if (submittedExistingIds.has(existing.id)) {
