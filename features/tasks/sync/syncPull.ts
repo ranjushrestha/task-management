@@ -1,6 +1,6 @@
 import { supabase } from "../../../lib/supabase";
 
-import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
+import { withTaskTransaction } from "../database/taskDatabase";
 
 import { getRemoteCommentsForTasks } from "../repositories/commentRemoteRepository";
 import { getRemoteSubtasksForTasks } from "../repositories/subtaskRemoteRepository";
@@ -47,8 +47,6 @@ export async function pullRemoteData(): Promise<PullResult> {
     comments: comments.length,
     activities: activities.length,
   };
-
-  const db = await getTaskDatabase();
 
   await withTaskTransaction(async (transactionDb) => {
     await savePulledDataLocally(transactionDb, {

@@ -1,6 +1,7 @@
-import { Session } from "@supabase/supabase-js";
+import type { Session } from "@supabase/supabase-js";
 import React, { createContext, useContext, useEffect, useState } from "react";
 
+import { startSyncNetworkListener } from "../features/tasks/sync/syncNetworkListener";
 import { pullRemoteData } from "../features/tasks/sync/syncPull";
 import { supabase } from "../lib/supabase";
 
@@ -19,15 +20,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authInitialized, setAuthInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Restore the persisted session and listen for authentication changes.
+  // Restore the persisted Supabase session and listen for login/logout events.
   useEffect(() => {
     let mounted = true;
+    let authEventReceived = false;
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, newSession) => {
       if (!mounted) return;
 
+      authEventReceived = true;
       setSession(newSession);
       setAuthInitialized(true);
     });
@@ -39,13 +42,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           error,
         } = await supabase.auth.getSession();
 
-        if (error) {
-          throw error;
-        }
-
+        if (error) throw error;
         if (!mounted) return;
 
-        setSession((currentSession) => currentSession ?? initialSession);
+        // Do not overwrite a newer auth event with the initial stored session.
+        if (!authEventReceived) {
+          setSession(initialSession);
+        }
+
         setAuthInitialized(true);
       } catch (error) {
         console.error("[AUTH] Session initialization failed:", error);
@@ -56,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    initializeAuth();
+    void initializeAuth();
 
     return () => {
       mounted = false;
@@ -64,7 +68,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Download remote data whenever the authenticated user changes.
+  // Pull remote data first, then start the network listener.
+  // This prevents the initial push queue run from racing the first pull.
   useEffect(() => {
     if (!authInitialized) return;
 
@@ -76,33 +81,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     let mounted = true;
+    let stopNetworkListener: (() => void) | null = null;
 
-    async function pullInitialData() {
+    async function initializeUserSync() {
       setIsLoading(true);
 
       try {
-        console.log("[SYNC][PULL] Initial pull started", {
-          userId,
-        });
+        console.log("[SYNC][PULL] Initial pull started", { userId });
 
         const result = await pullRemoteData();
 
         console.log("[SYNC][PULL] Initial pull completed", result);
       } catch (error) {
+        // Local data remains available even if the initial pull fails.
         console.error("[SYNC][PULL] Initial pull failed:", error);
-
-        // Do not prevent the user from accessing locally stored data.
       } finally {
         if (mounted) {
           setIsLoading(false);
+
+          console.log("[AUTH] Starting network sync listener.");
+          stopNetworkListener = startSyncNetworkListener();
         }
       }
     }
 
-    pullInitialData();
+    void initializeUserSync();
 
     return () => {
       mounted = false;
+      stopNetworkListener?.();
     };
   }, [authInitialized, session?.user.id]);
 

@@ -5,44 +5,36 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider } from "../../context/AuthContext";
 import { getTaskDatabase } from "../../features/tasks/database/taskDatabase";
-import { startSyncNetworkListener } from "../../features/tasks/sync/syncNetworkListener";
 
 const queryClient = new QueryClient();
 
 export default function RootLayout() {
   const [databaseReady, setDatabaseReady] = useState(false);
 
-  // Initialize SQLite.
+  // SQLite must be ready before AuthProvider starts pull/push synchronization.
   useEffect(() => {
+    let mounted = true;
+
     async function initializeDatabase() {
       try {
         await getTaskDatabase();
 
         console.log("[App] SQLite database initialized");
 
-        setDatabaseReady(true);
+        if (mounted) {
+          setDatabaseReady(true);
+        }
       } catch (error) {
         console.error("[App] SQLite initialization failed:", error);
       }
     }
 
-    initializeDatabase();
-  }, []);
-
-  // Start network listener only after SQLite is ready.
-  useEffect(() => {
-    if (!databaseReady) {
-      return;
-    }
-
-    console.log("[App] Starting sync network listener");
-
-    const stopListener = startSyncNetworkListener();
+    void initializeDatabase();
 
     return () => {
-      stopListener();
+      mounted = false;
     };
-  }, [databaseReady]);
+  }, []);
 
   if (!databaseReady) {
     return null;
@@ -52,11 +44,7 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
         <AuthProvider>
-          <Stack
-            screenOptions={{
-              headerShown: false,
-            }}
-          />
+          <Stack screenOptions={{ headerShown: false }} />
         </AuthProvider>
       </SafeAreaProvider>
     </QueryClientProvider>

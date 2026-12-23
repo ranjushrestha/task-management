@@ -551,16 +551,13 @@ export async function processSyncQueue(): Promise<SyncResult> {
   }
   const startedAt = Date.now();
 
-  await recoverStuckOperations(db);
-
+  // Read the locally persisted session. The network listener is started only
+  // after AuthProvider restores authentication, but this guard also protects
+  // against logout or an early listener event.
   const {
-    data: { user },
+    data: { session },
     error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    throw new Error("Cannot synchronize without an authenticated user.");
-  }
+  } = await supabase.auth.getSession();
 
   const result: SyncResult = {
     total: 0,
@@ -568,6 +565,18 @@ export async function processSyncQueue(): Promise<SyncResult> {
     failed: 0,
     skipped: 0,
   };
+
+  if (authError || !session?.user) {
+    console.log(
+      "[SyncProcessor] Skipping synchronization: no authenticated session.",
+    );
+
+    return result;
+  }
+
+  const user = session.user;
+
+  await recoverStuckOperations(db);
 
   logSyncStarted(0);
 
