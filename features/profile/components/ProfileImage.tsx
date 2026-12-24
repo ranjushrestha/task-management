@@ -11,6 +11,7 @@ import {
     View,
 } from "react-native";
 
+import { useTheme } from "../../../context/ThemeContext";
 import { supabase } from "../../../lib/supabase";
 import { uploadImage } from "../../../lib/uploadImage";
 
@@ -24,23 +25,17 @@ const ProfileImage = ({ userId, email, src }: ProfileImageProps) => {
   const [image, setImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Generate signed URL for existing profile image
-  const loadImage = async (path: string | null) => {
+  const { theme } = useTheme();
+  // Convert Storage path into a public URL.
+  const loadImage = (path: string | null) => {
     if (!path) {
       setImage(null);
       return;
     }
 
-    const { data, error } = await supabase.storage
-      .from("avatars")
-      .createSignedUrl(path, 3600);
+    const { data } = supabase.storage.from("avatars").getPublicUrl(path);
 
-    if (error) {
-      console.log("Image loading failed:", error.message);
-      return;
-    }
-
-    setImage(data.signedUrl);
+    setImage(data.publicUrl);
   };
 
   useEffect(() => {
@@ -48,50 +43,66 @@ const ProfileImage = ({ userId, email, src }: ProfileImageProps) => {
   }, [src]);
 
   const pickImage = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-    if (status !== "granted") {
-      Alert.alert("Permission required", "Please allow gallery access.");
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.7,
-    });
-
-    if (result.canceled) return;
-
-    const selectedImage = result.assets[0].uri;
-
     try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          "Permission required",
+          "Please allow gallery access to select a profile picture.",
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+
+      if (result.canceled || !result.assets[0]) {
+        return;
+      }
+
       setLoading(true);
 
-      // Upload image to Supabase Storage
+      const selectedImage = result.assets[0].uri;
+
+      // Upload new image and get its Storage path.
       const imagePath = await uploadImage(userId, selectedImage);
 
-      // Update existing user profile
-      const { error } = await supabase
-        .from("user_profiles")
-        .update({
+      // Save the Storage path in the database.
+      const { error } = await supabase.from("user_profiles").upsert(
+        {
+          user_id: userId,
           avatar_url: imagePath,
           updated_at: new Date().toISOString(),
-        })
-        .eq("user_id", userId);
+        },
+        {
+          onConflict: "user_id",
+        },
+      );
 
       if (error) {
-        // Remove uploaded file if database update fails
-        if (imagePath) {
-          await supabase.storage.from("avatars").remove([imagePath]);
-        }
-
+        await supabase.storage.from("avatars").remove([imagePath]);
         throw error;
       }
 
-      // Generate signed URL and display image
-      await loadImage(imagePath);
+      // Display the uploaded image.
+      loadImage(imagePath);
+
+      // Delete previous image only after the database update succeeds.
+      if (src && src !== imagePath) {
+        const { error: deleteError } = await supabase.storage
+          .from("avatars")
+          .remove([src]);
+
+        if (deleteError) {
+          console.log("Old image deletion failed:", deleteError.message);
+        }
+      }
 
       Alert.alert("Success", "Profile picture updated!");
     } catch (error) {
@@ -129,14 +140,16 @@ const ProfileImage = ({ userId, email, src }: ProfileImageProps) => {
           {loading ? (
             <ActivityIndicator color="#FFFFFF" size="small" />
           ) : (
-            <Ionicons name="camera" size={18} color="#FFFFFF" />
+            <Ionicons name="camera" size={8} color="#FFFFFF" />
           )}
         </Pressable>
       </View>
-
-      <Text style={styles.name}>{email.split("@")[0]}</Text>
-
-      <Text style={styles.email}>{email}</Text>
+      <View style={{ gap: 4 }}>
+        <Text style={[styles.name, { color: theme.text }]}>
+          {email.split("@")[0]}
+        </Text>
+        <Text style={[styles.email, { color: theme.textMuted }]}>{email}</Text>
+      </View>
     </View>
   );
 };
@@ -145,16 +158,18 @@ export default ProfileImage;
 
 const styles = StyleSheet.create({
   container: {
-    alignItems: "center",
     paddingVertical: 20,
+    gap: 6,
+    flexDirection: "row",
+    alignItems: "center",
   },
   imageContainer: {
     position: "relative",
     marginBottom: 12,
   },
   profileImage: {
-    width: 100,
-    height: 100,
+    width: 64,
+    height: 64,
     borderRadius: 50,
     backgroundColor: "#E8E8F0",
   },
@@ -170,8 +185,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 0,
     bottom: 0,
-    width: 34,
-    height: 34,
+    width: 20,
+    height: 20,
     borderRadius: 17,
     backgroundColor: "#6269C5",
     justifyContent: "center",
@@ -180,13 +195,12 @@ const styles = StyleSheet.create({
     borderColor: "#FFFFFF",
   },
   name: {
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "700",
-    color: "#222222",
   },
   email: {
     fontSize: 14,
-    color: "#888888",
+
     marginTop: 4,
   },
 });

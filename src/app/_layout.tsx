@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider } from "../../context/AuthContext";
+import { ThemeProvider } from "../../context/ThemeContext";
 import { getTaskDatabase } from "../../features/tasks/database/taskDatabase";
 
 const queryClient = new QueryClient();
@@ -44,7 +45,9 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
         <AuthProvider>
-          <Stack screenOptions={{ headerShown: false }} />
+          <ThemeProvider>
+            <Stack screenOptions={{ headerShown: false }} />
+          </ThemeProvider>
         </AuthProvider>
       </SafeAreaProvider>
     </QueryClientProvider>
