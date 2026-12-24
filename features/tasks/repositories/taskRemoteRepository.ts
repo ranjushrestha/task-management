@@ -44,18 +44,33 @@ export async function createRemoteTask(task: RemoteTaskPayload): Promise<void> {
 /**
  * Updates an existing remote task.
  */
+export interface VersionUpdateResult<T> {
+  status: "success" | "conflict" | "not_found" | "unauthorized";
+  data: T | null;
+  version: number | null;
+}
+
 export async function updateRemoteTask(
   taskId: string,
-  updates: Partial<Omit<RemoteTaskPayload, "id" | "user_id" | "created_at">>,
-): Promise<void> {
-  const { error } = await supabase
-    .from(TASK_TABLE)
-    .update(updates)
-    .eq("id", taskId);
+  baseVersion: number,
+  updates: Record<string, unknown>,
+): Promise<VersionUpdateResult<RemoteTaskPayload>> {
+  const { data, error } = await supabase.rpc("update_task_with_version", {
+    p_task_id: taskId,
+    p_base_version: baseVersion,
+    p_changes: updates,
+  });
 
   if (error) {
+    console.error("[Task Sync] RPC error:", error);
     throw error;
   }
+
+  console.log("[Task Sync] RPC result:", data);
+
+  if (error) throw error;
+
+  return data as VersionUpdateResult<RemoteTaskPayload>;
 }
 
 /**

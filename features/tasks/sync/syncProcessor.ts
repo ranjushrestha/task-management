@@ -194,12 +194,12 @@ async function createRemoteEntity(
   }
 }
 
-/**
- * Executes an UPDATE operation using the correct remote repository.
- */
+// Executes an UPDATE operation using the correct remote repository.
+
 async function updateRemoteEntity(
   entityType: SyncEntityType,
   entityId: string,
+  baseVersion: number,
   payload: Record<string, unknown>,
 ): Promise<void> {
   const remotePayload = buildRemotePayload(entityType, payload);
@@ -208,10 +208,7 @@ async function updateRemoteEntity(
     case "task": {
       const { id, user_id, created_at, ...updates } = remotePayload;
 
-      await updateRemoteTask(
-        entityId,
-        updates as Parameters<typeof updateRemoteTask>[1],
-      );
+      await updateRemoteTask(entityId, baseVersion, updates);
       return;
     }
 
@@ -303,6 +300,7 @@ async function executeRemoteOperation(
       await updateRemoteEntity(
         operation.entity_type,
         operation.entity_id,
+        operation.base_version,
         payload,
       );
       return;
