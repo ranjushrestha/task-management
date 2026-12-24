@@ -1,11 +1,13 @@
+import { router } from "expo-router";
 import { useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    StyleSheet,
-    Text,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
 } from "react-native";
+
 import { supabase } from "../lib/supabase";
 
 export function LogoutButton() {
@@ -13,14 +15,25 @@ export function LogoutButton() {
 
   const handleLogout = async () => {
     if (loading) return;
+
     setLoading(true);
 
     try {
-      const { error } = await supabase.auth.signOut({ scope: "local" });
+      const { error } = await supabase.auth.signOut({
+        scope: "local",
+      });
+
       if (error) {
         Alert.alert("Logout failed", error.message);
+        return;
       }
-      // Your onAuthStateChange / Expo Router auth guard will handle navigation
+
+      router.replace("/(auth)/signin");
+    } catch (error) {
+      Alert.alert(
+        "Logout failed",
+        error instanceof Error ? error.message : "Unexpected error occurred.",
+      );
     } finally {
       setLoading(false);
     }
@@ -47,12 +60,14 @@ export function LogoutButton() {
 
 const styles = StyleSheet.create({
   button: {
-    backgroundColor: "#ef4444",
-    paddingVertical: 12,
+    backgroundColor: "#ffffff",
+    paddingVertical: 14,
     paddingHorizontal: 20,
-    borderRadius: 8,
+    borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#5B63B7",
   },
   pressed: {
     opacity: 0.85,
@@ -61,7 +76,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   text: {
-    color: "#fff",
+    color: "#5B63B7",
     fontSize: 16,
     fontWeight: "600",
   },
