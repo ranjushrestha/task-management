@@ -32,14 +32,16 @@ export async function createRemoteSubtask(
  */
 export async function updateRemoteSubtask(
   subtaskId: string,
+  baseVersion: number,
   updates: Partial<
     Pick<RemoteSubtaskPayload, "title" | "is_completed" | "task_id">
   >,
 ): Promise<void> {
-  const { error } = await supabase
-    .from(SUBTASK_TABLE)
-    .update(updates)
-    .eq("id", subtaskId);
+  const { data, error } = await supabase.rpc("update_subtask_with_version", {
+    p_subtask_id: subtaskId,
+    p_base_version: baseVersion,
+    p_changes: updates,
+  });
 
   if (error) {
     throw error;

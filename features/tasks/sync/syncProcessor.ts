@@ -215,20 +215,14 @@ async function updateRemoteEntity(
     case "subtask": {
       const { id, created_at, ...updates } = remotePayload;
 
-      await updateRemoteSubtask(
-        entityId,
-        updates as Parameters<typeof updateRemoteSubtask>[1],
-      );
+      await updateRemoteSubtask(entityId, baseVersion, updates);
       return;
     }
 
     case "comment": {
       const { id, task_id, user_id, created_at, ...updates } = remotePayload;
 
-      await updateRemoteComment(
-        entityId,
-        updates as Parameters<typeof updateRemoteComment>[1],
-      );
+      await updateRemoteComment(entityId, baseVersion, updates);
       return;
     }
 

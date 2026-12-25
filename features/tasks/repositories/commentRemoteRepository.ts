@@ -32,12 +32,14 @@ export async function createRemoteComment(
  */
 export async function updateRemoteComment(
   commentId: string,
+  baseVersion: number,
   updates: Partial<Pick<RemoteCommentPayload, "content" | "updated_at">>,
 ): Promise<void> {
-  const { error } = await supabase
-    .from(COMMENT_TABLE)
-    .update(updates)
-    .eq("id", commentId);
+  const { error } = await supabase.rpc("pdate_task_comment_with_version", {
+    p_comment_id: commentId,
+    p_base_version: baseVersion,
+    p_changes: updates,
+  });
 
   if (error) {
     throw error;
