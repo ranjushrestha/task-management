@@ -105,6 +105,7 @@ const insertQueueOperation = async (
     operation,
     payload,
     baseVersion,
+    basePayload = null,
     dependsOnOperationId = null,
   }: {
     entityId: string;
@@ -113,6 +114,7 @@ const insertQueueOperation = async (
     payload: Record<string, unknown>;
     baseVersion: number;
     dependsOnOperationId?: string | null;
+    basePayload?: Record<string, unknown> | null;
   },
 ): Promise<void> => {
   const now = getNow();
@@ -125,6 +127,7 @@ const insertQueueOperation = async (
       user_id,
       operation,
       payload,
+      base_payload,
       base_version,
       status,
       retry_count,
@@ -137,7 +140,7 @@ const insertQueueOperation = async (
       processing_started_at,
       completed_at
     ) VALUES (
-      ?, 'comment', ?, ?, ?, ?, ?, 'PENDING',
+      ?, 'comment', ?, ?, ?, ?, ?, ?, 'PENDING',
       0, NULL, ?, ?, NULL, ?, ?, NULL, NULL
     )`,
     createId(),
@@ -145,6 +148,7 @@ const insertQueueOperation = async (
     userId,
     operation,
     JSON.stringify(payload),
+    basePayload ? JSON.stringify(basePayload) : null,
     baseVersion,
     now,
     now,
@@ -162,6 +166,7 @@ const insertQueueOperation = async (
 const queueCommentUpdate = async (
   db: TaskDatabase,
   comment: LocalComment,
+  originalComment: LocalComment,
 ): Promise<void> => {
   const unfinishedCreate = await getUnfinishedCreate(db, "comment", comment.id);
 
@@ -184,8 +189,11 @@ const queueCommentUpdate = async (
   }
 
   // Reuse an existing pending UPDATE.
-  const existingUpdate = await db.getFirstAsync<{ id: string }>(
-    `SELECT id
+  const existingUpdate = await db.getFirstAsync<{
+    id: string;
+    base_payload: string | null;
+  }>(
+    `SELECT id, base_payload
      FROM sync_queue
      WHERE entity_type = 'comment'
        AND entity_id = ?
@@ -215,6 +223,7 @@ const queueCommentUpdate = async (
     operation: "UPDATE",
     payload: comment as unknown as Record<string, unknown>,
     baseVersion: comment.server_version,
+    basePayload: originalComment as unknown as Record<string, unknown>,
     dependsOnOperationId: unfinishedCreate?.id ?? null,
   });
 };
@@ -379,7 +388,7 @@ export const editCommentLocally = async (
       userId,
     );
 
-    await queueCommentUpdate(db, updatedComment);
+    await queueCommentUpdate(db, updatedComment, existing);
 
     // Record comment_updated activity.
     await recordCommentActivity(db, {

@@ -105,6 +105,7 @@ function createLocalActivity(
 async function queueTaskUpdate(
   db: SQLite.SQLiteDatabase,
   task: Task,
+  originalTask: Task,
   userId: string,
   now: string,
 ): Promise<void> {
@@ -137,8 +138,11 @@ async function queueTaskUpdate(
     return;
   }
 
-  const pendingUpdate = await db.getFirstAsync<{ id: string }>(
-    `SELECT id
+  const pendingUpdate = await db.getFirstAsync<{
+    id: string;
+    base_payload: string | null;
+  }>(
+    `SELECT id, base_payload
      FROM sync_queue
      WHERE entity_type = 'task'
        AND entity_id = ?
@@ -170,17 +174,19 @@ async function queueTaskUpdate(
       user_id,
       operation,
       payload,
+      base_payload,
       base_version,
       status,
       created_at,
       updated_at,
       idempotency_key,
       depends_on_operation_id
-    ) VALUES (?, 'task', ?, ?, 'UPDATE', ?, ?, 'PENDING', ?, ?, ?, ?)`,
+    ) VALUES (?, 'task', ?, ?, 'UPDATE', ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
     Crypto.randomUUID(),
     task.id,
     userId,
     JSON.stringify(task),
+    JSON.stringify(originalTask),
     task.server_version,
     now,
     now,
@@ -216,6 +222,7 @@ async function insertSubtaskQueueOperation(
   operation: LocalSubtaskOperation,
   now: string,
   dependsOnOperationId: string | null = null,
+  basePayload: Subtask | null = null,
 ): Promise<void> {
   await db.runAsync(
     `INSERT INTO sync_queue (
@@ -225,18 +232,20 @@ async function insertSubtaskQueueOperation(
       user_id,
       operation,
       payload,
+      base_payload,
       base_version,
       status,
       created_at,
       updated_at,
       idempotency_key,
       depends_on_operation_id
-    ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+    ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
     Crypto.randomUUID(),
     subtask.id,
     userId,
     operation,
     JSON.stringify(subtask),
+    operation === "UPDATE" && basePayload ? JSON.stringify(basePayload) : null,
     subtask.server_version,
     now,
     now,
@@ -248,6 +257,7 @@ async function insertSubtaskQueueOperation(
 async function queueSubtaskUpdate(
   db: SQLite.SQLiteDatabase,
   subtask: Subtask,
+  originalSubtask: Subtask,
   userId: string,
   now: string,
 ): Promise<void> {
@@ -269,8 +279,11 @@ async function queueSubtaskUpdate(
     return;
   }
 
-  const pendingUpdate = await db.getFirstAsync<{ id: string }>(
-    `SELECT id
+  const pendingUpdate = await db.getFirstAsync<{
+    id: string;
+    base_payload: string | null;
+  }>(
+    `SELECT id, base_payload
      FROM sync_queue
      WHERE entity_type = 'subtask'
        AND entity_id = ?
@@ -301,6 +314,7 @@ async function queueSubtaskUpdate(
     "UPDATE",
     now,
     unfinishedCreate?.id ?? null,
+    originalSubtask,
   );
 }
 
@@ -625,7 +639,7 @@ export async function updateTaskLocally(
         userId,
       );
 
-      await queueTaskUpdate(db, updatedTask, userId, now);
+      await queueTaskUpdate(db, updatedTask, task, userId, now);
 
       // 3. RECORD STATUS CHANGE ACTIVITY
 
@@ -801,7 +815,7 @@ export async function updateTaskLocally(
             taskId,
           );
 
-          await queueSubtaskUpdate(db, updatedSubtask, userId, now);
+          await queueSubtaskUpdate(db, updatedSubtask, existing, userId, now);
         }
 
         // 4D. DELETE REMOVED SUBTASKS

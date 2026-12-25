@@ -32,6 +32,9 @@ export interface SyncQueueItem {
    */
   payload: string;
 
+  /** Original entity snapshot before the first queued UPDATE. */
+  base_payload: string | null;
+
   /**
    * Server version on which this operation is based.
    */

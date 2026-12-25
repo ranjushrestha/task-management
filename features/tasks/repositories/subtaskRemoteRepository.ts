@@ -11,8 +11,8 @@ export type RemoteSubtaskPayload = Pick<
 
 export interface SubtaskVersionUpdateResult {
   status: "success" | "conflict" | "not_found" | "unauthorized";
-  version?: number;
-  data?: RemoteSubtaskPayload;
+  version: number | null;
+  data: RemoteSubtaskPayload | null;
 }
 
 const SUBTASK_TABLE = "subtasks";

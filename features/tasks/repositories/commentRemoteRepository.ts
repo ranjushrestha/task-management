@@ -12,6 +12,12 @@ export type RemoteCommentPayload = Pick<
 
 const COMMENT_TABLE = "task_comments";
 
+export interface CommentVersionUpdateResult {
+  status: "success" | "conflict" | "not_found" | "unauthorized";
+  version: number | null;
+  data: RemoteCommentPayload | null;
+}
+
 /**
  * Creates or replaces a remote comment.
  */
@@ -33,17 +39,22 @@ export async function createRemoteComment(
 export async function updateRemoteComment(
   commentId: string,
   baseVersion: number,
-  updates: Partial<Pick<RemoteCommentPayload, "content" | "updated_at">>,
-): Promise<void> {
-  const { error } = await supabase.rpc("update_task_comment_with_version", {
-    p_comment_id: commentId,
-    p_base_version: baseVersion,
-    p_changes: updates,
-  });
+  updates: Partial<Pick<RemoteCommentPayload, "content">>,
+): Promise<CommentVersionUpdateResult> {
+  const { data, error } = await supabase.rpc(
+    "update_task_comment_with_version",
+    {
+      p_comment_id: commentId,
+      p_base_version: baseVersion,
+      p_changes: updates,
+    },
+  );
 
   if (error) {
     throw error;
   }
+
+  return data as CommentVersionUpdateResult;
 }
 
 /**

@@ -90,6 +90,7 @@ async function queueSubtaskOperation(
   operation: "CREATE" | "UPDATE" | "DELETE",
   now: string,
   parentTaskCreateOperationId?: string | null,
+  basePayload?: Subtask | null,
 ): Promise<void> {
   // If CREATE is pending, update its payload instead.
   const pendingCreate = await db.getFirstAsync<{ id: string }>(
@@ -132,8 +133,11 @@ async function queueSubtaskOperation(
 
   // Coalesce an existing pending UPDATE.
   if (operation === "UPDATE") {
-    const pendingUpdate = await db.getFirstAsync<{ id: string }>(
-      `SELECT id
+    const pendingUpdate = await db.getFirstAsync<{
+      id: string;
+      base_payload: string | null;
+    }>(
+      `SELECT id, base_payload
        FROM sync_queue
        WHERE entity_type = 'subtask'
          AND entity_id = ?
@@ -167,18 +171,20 @@ async function queueSubtaskOperation(
       user_id,
       operation,
       payload,
+      base_payload,
       base_version,
       status,
       created_at,
       updated_at,
       idempotency_key,
       depends_on_operation_id
-    ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+    ) VALUES (?, 'subtask', ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
     Crypto.randomUUID(),
     subtask.id,
     userId,
     operation,
     JSON.stringify(subtask),
+    operation === "UPDATE" ? JSON.stringify(basePayload ?? subtask) : null,
     subtask.server_version,
     now,
     now,
@@ -358,7 +364,15 @@ export async function updateSubtaskLocally(
       subtaskId,
     );
 
-    await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
+    await queueSubtaskOperation(
+      db,
+      subtask,
+      userId,
+      "UPDATE",
+      now,
+      null,
+      existing,
+    );
 
     // Record subtask_updated activity.
     await recordSubtaskActivity(db, {
@@ -434,7 +448,15 @@ export async function toggleSubtaskLocally(
       subtaskId,
     );
 
-    await queueSubtaskOperation(db, subtask, userId, "UPDATE", now);
+    await queueSubtaskOperation(
+      db,
+      subtask,
+      userId,
+      "UPDATE",
+      now,
+      null,
+      existing,
+    );
 
     // Record completion or reopening activity.
     await recordSubtaskActivity(db, {

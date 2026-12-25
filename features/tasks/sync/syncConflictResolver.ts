@@ -189,3 +189,37 @@ export async function saveSyncConflict(
     new Date().toISOString(),
   );
 }
+
+export async function markSyncConflictResolved(
+  db: SQLite.SQLiteDatabase,
+  conflictId: string,
+  strategy: Exclude<ConflictResolutionStrategy, "MANUAL">,
+  resolutionPayload: Record<string, unknown>,
+): Promise<void> {
+  const status =
+    strategy === "LOCAL_WINS" ? "RESOLVED_LOCAL" : "RESOLVED_SERVER";
+
+  const result = await db.runAsync(
+    `UPDATE sync_conflicts
+     SET
+       status = ?,
+       resolution_payload = ?,
+       resolved_at = ?
+     WHERE id = ?
+       AND status = 'OPEN'`,
+    status,
+    JSON.stringify(resolutionPayload),
+    new Date().toISOString(),
+    conflictId,
+  );
+
+  if (result.changes === 0) {
+    throw new Error("Conflict was not found or has already been resolved.");
+  }
+
+  logConflictResolved(
+    "task", // Replace with the actual entity type if logging here.
+    conflictId,
+    strategy,
+  );
+}
