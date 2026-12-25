@@ -50,15 +50,52 @@ export interface VersionUpdateResult<T> {
   version: number | null;
 }
 
+export type TaskUpdateFields = Partial<
+  Pick<
+    RemoteTaskPayload,
+    | "title"
+    | "description"
+    | "priority"
+    | "status"
+    | "category"
+    | "due_date"
+    | "reminder_at"
+    | "estimated_hours"
+    | "completed_at"
+  >
+>;
+
 export async function updateRemoteTask(
   taskId: string,
   baseVersion: number,
-  updates: Record<string, unknown>,
+  updates: TaskUpdateFields,
 ): Promise<VersionUpdateResult<RemoteTaskPayload>> {
+  const allowedFields: (keyof TaskUpdateFields)[] = [
+    "title",
+    "description",
+    "priority",
+    "status",
+    "category",
+    "due_date",
+    "reminder_at",
+    "estimated_hours",
+    "completed_at",
+  ];
+
+  const changes = Object.fromEntries(
+    Object.entries(updates).filter(([key]) =>
+      allowedFields.includes(key as keyof TaskUpdateFields),
+    ),
+  );
+
+  if (Object.keys(changes).length === 0) {
+    throw new Error("No valid task update fields provided.");
+  }
+
   const { data, error } = await supabase.rpc("update_task_with_version", {
     p_task_id: taskId,
     p_base_version: baseVersion,
-    p_changes: updates,
+    p_changes: changes,
   });
 
   if (error) {
@@ -68,11 +105,8 @@ export async function updateRemoteTask(
 
   console.log("[Task Sync] RPC result:", data);
 
-  if (error) throw error;
-
   return data as VersionUpdateResult<RemoteTaskPayload>;
 }
-
 /**
  * Deletes a remote task.
  *

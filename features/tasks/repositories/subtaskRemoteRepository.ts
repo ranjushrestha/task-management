@@ -1,5 +1,4 @@
 import { supabase } from "../../../lib/supabase";
-
 import type { Subtask } from "../types/subtask.types";
 
 /**
@@ -10,11 +9,14 @@ export type RemoteSubtaskPayload = Pick<
   "id" | "task_id" | "title" | "is_completed" | "created_at" | "updated_at"
 >;
 
+export interface SubtaskVersionUpdateResult {
+  status: "success" | "conflict" | "not_found" | "unauthorized";
+  version?: number;
+  data?: RemoteSubtaskPayload;
+}
+
 const SUBTASK_TABLE = "subtasks";
 
-/**
- * Creates or replaces a remote subtask.
- */
 export async function createRemoteSubtask(
   subtask: RemoteSubtaskPayload,
 ): Promise<void> {
@@ -22,49 +24,34 @@ export async function createRemoteSubtask(
     onConflict: "id",
   });
 
-  if (error) {
-    throw error;
-  }
+  if (error) throw error;
 }
 
-/**
- * Updates a remote subtask.
- */
 export async function updateRemoteSubtask(
   subtaskId: string,
   baseVersion: number,
-  updates: Partial<
-    Pick<RemoteSubtaskPayload, "title" | "is_completed" | "task_id">
-  >,
-): Promise<void> {
+  updates: Partial<Pick<RemoteSubtaskPayload, "title" | "is_completed">>,
+): Promise<SubtaskVersionUpdateResult> {
   const { data, error } = await supabase.rpc("update_subtask_with_version", {
     p_subtask_id: subtaskId,
     p_base_version: baseVersion,
     p_changes: updates,
   });
 
-  if (error) {
-    throw error;
-  }
+  if (error) throw error;
+
+  return data as SubtaskVersionUpdateResult;
 }
 
-/**
- * Deletes a remote subtask.
- */
 export async function deleteRemoteSubtask(subtaskId: string): Promise<void> {
   const { error } = await supabase
     .from(SUBTASK_TABLE)
     .delete()
     .eq("id", subtaskId);
 
-  if (error) {
-    throw error;
-  }
+  if (error) throw error;
 }
 
-/**
- * Fetches all subtasks belonging to a task.
- */
 export async function getRemoteSubtasks(
   taskId: string,
 ): Promise<RemoteSubtaskPayload[]> {
@@ -74,9 +61,7 @@ export async function getRemoteSubtasks(
     .eq("task_id", taskId)
     .order("created_at", { ascending: true });
 
-  if (error) {
-    throw error;
-  }
+  if (error) throw error;
 
   return (data ?? []) as RemoteSubtaskPayload[];
 }

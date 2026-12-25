@@ -1,5 +1,5 @@
+import * as SQLite from "expo-sqlite";
 import type { SyncEntityType } from "./sync.types";
-
 import { logConflictDetected, logConflictResolved } from "./syncLogger";
 
 export type ConflictResolutionStrategy =
@@ -139,4 +139,53 @@ export function createSyncConflict(
     localData,
     serverData,
   };
+}
+
+interface SaveConflictParams {
+  id: string;
+  entityType: "task" | "subtask" | "comment";
+  entityId: string;
+  userId: string;
+  baseVersion: number;
+  localVersion: number;
+  serverVersion: number;
+  basePayload: Record<string, unknown>;
+  localPayload: Record<string, unknown>;
+  serverPayload: Record<string, unknown>;
+  conflictingFields: string[];
+}
+
+export async function saveSyncConflict(
+  db: SQLite.SQLiteDatabase,
+  conflict: SaveConflictParams,
+): Promise<void> {
+  await db.runAsync(
+    `INSERT INTO sync_conflicts (
+      id,
+      entity_type,
+      entity_id,
+      user_id,
+      base_version,
+      local_version,
+      server_version,
+      base_payload,
+      local_payload,
+      server_payload,
+      conflicting_fields,
+      status,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)`,
+    conflict.id,
+    conflict.entityType,
+    conflict.entityId,
+    conflict.userId,
+    conflict.baseVersion,
+    conflict.localVersion,
+    conflict.serverVersion,
+    JSON.stringify(conflict.basePayload),
+    JSON.stringify(conflict.localPayload),
+    JSON.stringify(conflict.serverPayload),
+    JSON.stringify(conflict.conflictingFields),
+    new Date().toISOString(),
+  );
 }

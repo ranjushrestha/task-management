@@ -35,7 +35,7 @@ export async function updateRemoteComment(
   baseVersion: number,
   updates: Partial<Pick<RemoteCommentPayload, "content" | "updated_at">>,
 ): Promise<void> {
-  const { error } = await supabase.rpc("pdate_task_comment_with_version", {
+  const { error } = await supabase.rpc("update_task_comment_with_version", {
     p_comment_id: commentId,
     p_base_version: baseVersion,
     p_changes: updates,

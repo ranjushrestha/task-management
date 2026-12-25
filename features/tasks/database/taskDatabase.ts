@@ -1,5 +1,5 @@
 import * as SQLite from "expo-sqlite";
-
+import { up as addSyncQueueBasePayload } from "../migration/002_add_sync_queue_base_payload";
 /**
  * Local-first database for tasks and their child records.
  *
@@ -11,7 +11,7 @@ import * as SQLite from "expo-sqlite";
  */
 
 const DATABASE_NAME = "task-management.db";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -184,16 +184,36 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!databasePromise) {
     databasePromise = (async () => {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
+
       await db.execAsync("PRAGMA foreign_keys = ON;");
 
       const result = await db.getFirstAsync<{ user_version: number }>(
         "PRAGMA user_version;",
       );
-      const currentVersion = result?.user_version ?? 0;
 
+      let currentVersion = result?.user_version ?? 0;
+
+      // Create the original database schema.
       if (currentVersion < 1) {
         await db.execAsync(INITIAL_SCHEMA);
-        await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION};`);
+        await db.execAsync("PRAGMA user_version = 1;");
+        currentVersion = 1;
+      }
+
+      // Version 2 migration.
+      if (currentVersion < 2) {
+        await db.withTransactionAsync(async () => {
+          await addSyncQueueBasePayload(db);
+          await db.execAsync("PRAGMA user_version = 2;");
+        });
+
+        currentVersion = 2;
+      }
+
+      if (currentVersion !== DATABASE_VERSION) {
+        throw new Error(
+          `Database version mismatch. Current: ${currentVersion}, Expected: ${DATABASE_VERSION}`,
+        );
       }
 
       return db;

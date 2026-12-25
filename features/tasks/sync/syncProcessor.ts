@@ -202,47 +202,45 @@ async function updateRemoteEntity(
   baseVersion: number,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const remotePayload = buildRemotePayload(entityType, payload);
-
   switch (entityType) {
     case "task": {
-      const { id, user_id, created_at, ...updates } = remotePayload;
+      const updates = pickFields(payload, [
+        "title",
+        "description",
+        "priority",
+        "status",
+        "category",
+        "due_date",
+        "reminder_at",
+        "estimated_hours",
+        "completed_at",
+      ]);
 
       await updateRemoteTask(entityId, baseVersion, updates);
       return;
     }
 
     case "subtask": {
-      const { id, created_at, ...updates } = remotePayload;
+      const updates = pickFields(payload, ["title", "is_completed"]);
 
       await updateRemoteSubtask(entityId, baseVersion, updates);
       return;
     }
 
     case "comment": {
-      const { id, task_id, user_id, created_at, ...updates } = remotePayload;
+      const updates = pickFields(payload, ["content"]);
 
       await updateRemoteComment(entityId, baseVersion, updates);
       return;
     }
 
-    case "activity": {
-      const { id, task_id, user_id, action, description } = remotePayload;
-
-      const { error } = await supabase
-        .from("task_activity")
-        .update({ action, description })
-        .eq("id", entityId);
-
-      if (error) throw error;
-      return;
-    }
+    case "activity":
+      throw new Error("Activity records are immutable and cannot be updated.");
 
     default:
       throw new Error(`Unsupported entity type: ${entityType}`);
   }
 }
-
 /**
  * Executes a DELETE operation using the correct remote repository.
  */
