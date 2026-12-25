@@ -1,6 +1,7 @@
 import * as SQLite from "expo-sqlite";
 import { up as addSyncQueueBasePayload } from "../migration/002_add_sync_queue_base_payload";
 import { up as deduplicateOpenSyncConflicts } from "../migration/003_unique_open_sync_conflicts";
+import { up as addResolutionConflictId } from "../migration/004_add_resolution_conflict_id";
 /**
  * Local-first database for tasks and their child records.
  *
@@ -12,7 +13,7 @@ import { up as deduplicateOpenSyncConflicts } from "../migration/003_unique_open
  */
 
 const DATABASE_NAME = "task-management.db";
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -219,6 +220,16 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
         });
 
         currentVersion = 3;
+      }
+
+      // Version 4 migration: link resolution UPDATEs to their conflict row.
+      if (currentVersion < 4) {
+        await db.withTransactionAsync(async () => {
+          await addResolutionConflictId(db);
+          await db.execAsync("PRAGMA user_version = 4;");
+        });
+
+        currentVersion = 4;
       }
 
       if (currentVersion !== DATABASE_VERSION) {

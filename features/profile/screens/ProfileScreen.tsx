@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
+import { router } from "expo-router";
 import { LogoutButton } from "../../../components/LogoutButton";
 import { useTheme } from "../../../context/ThemeContext";
 import { supabase } from "../../../lib/supabase";
@@ -84,6 +91,20 @@ const ProfileScreen = () => {
 
       <ThemeSegment value={mode} onChange={setMode} />
       <TaskReminder />
+      <Pressable
+        style={[
+          styles.conflictButton,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}
+        onPress={() => router.push("/conflicts")}
+      >
+        <Text style={[styles.conflictText, { color: theme.text }]}>
+          Sync Conflicts
+        </Text>
+        <Text style={{ color: theme.textMuted }}>
+          Review changes made on different devices
+        </Text>
+      </Pressable>
       <LogoutButton />
     </View>
   );
@@ -115,5 +136,17 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginBottom: 12,
     marginTop: 20,
+  },
+  conflictButton: {
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 20,
+    marginBottom: 20,
+    gap: 5,
+  },
+  conflictText: {
+    fontSize: 16,
+    fontWeight: "700",
   },
 });
