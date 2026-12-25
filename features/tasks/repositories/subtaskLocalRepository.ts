@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import type * as SQLite from "expo-sqlite";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
+import { updateOpenConflictLocalSnapshot } from "../sync/syncConflictResolver";
 
 import { insertActivityInTransaction } from "./activityRepository";
 
@@ -116,6 +117,16 @@ async function queueSubtaskOperation(
     );
 
     return;
+  }
+
+  if (operation === "UPDATE") {
+    const conflictUpdated = await updateOpenConflictLocalSnapshot(db, {
+      entityType: "subtask",
+      entityId: subtask.id,
+      userId,
+      localPayload: subtask as unknown as Record<string, unknown>,
+    });
+    if (conflictUpdated) return;
   }
 
   // Find an unfinished CREATE. Later operations must wait for it.

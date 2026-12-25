@@ -23,6 +23,8 @@ export type RemoteTaskPayload = Pick<
   | "completed_at"
 >;
 
+export type RemoteTaskRecord = RemoteTaskPayload & { version: number };
+
 const TASK_TABLE = "tasks";
 
 /**
@@ -31,14 +33,20 @@ const TASK_TABLE = "tasks";
  * Upsert makes retrying a CREATE operation safer because
  * the task ID remains the same.
  */
-export async function createRemoteTask(task: RemoteTaskPayload): Promise<void> {
-  const { error } = await supabase.from(TASK_TABLE).upsert(task, {
-    onConflict: "id",
-  });
+export async function createRemoteTask(
+  task: RemoteTaskPayload,
+): Promise<number> {
+  const { data, error } = await supabase
+    .from(TASK_TABLE)
+    .upsert(task, { onConflict: "id" })
+    .select("version")
+    .single();
 
-  if (error) {
-    throw error;
+  if (error) throw error;
+  if (typeof data?.version !== "number") {
+    throw new Error("Task CREATE did not return a valid server version.");
   }
+  return data.version;
 }
 
 /**
@@ -69,7 +77,7 @@ export async function updateRemoteTask(
   taskId: string,
   baseVersion: number,
   updates: TaskUpdateFields,
-): Promise<VersionUpdateResult<RemoteTaskPayload>> {
+): Promise<VersionUpdateResult<RemoteTaskRecord>> {
   const allowedFields: (keyof TaskUpdateFields)[] = [
     "title",
     "description",
@@ -105,7 +113,7 @@ export async function updateRemoteTask(
 
   console.log("[Task Sync] RPC result:", data);
 
-  return data as VersionUpdateResult<RemoteTaskPayload>;
+  return data as VersionUpdateResult<RemoteTaskRecord>;
 }
 /**
  * Deletes a remote task.
@@ -126,7 +134,7 @@ export async function deleteRemoteTask(taskId: string): Promise<void> {
  */
 export async function getRemoteTask(
   taskId: string,
-): Promise<RemoteTaskPayload | null> {
+): Promise<RemoteTaskRecord | null> {
   const { data, error } = await supabase
     .from(TASK_TABLE)
     .select(
@@ -143,7 +151,8 @@ export async function getRemoteTask(
       estimated_hours,
       created_at,
       updated_at,
-      completed_at
+      completed_at,
+      version
       `,
     )
     .eq("id", taskId)
@@ -153,22 +162,22 @@ export async function getRemoteTask(
     throw error;
   }
 
-  return data as RemoteTaskPayload | null;
+  return data as RemoteTaskRecord | null;
 }
 
 export async function getRemoteTasksForUser(
   userId: string,
-): Promise<RemoteTaskPayload[]> {
+): Promise<RemoteTaskRecord[]> {
   const pageSize = 1000;
   let from = 0;
-  const tasks: RemoteTaskPayload[] = [];
+  const tasks: RemoteTaskRecord[] = [];
 
   while (true) {
     const { data, error } = await supabase
       .from(TASK_TABLE)
       .select(
         `id,user_id,title,description,priority,status,category,
-         due_date,reminder_at,estimated_hours,created_at,updated_at,completed_at`,
+         due_date,reminder_at,estimated_hours,created_at,updated_at,completed_at,version`,
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: true })
@@ -176,7 +185,7 @@ export async function getRemoteTasksForUser(
 
     if (error) throw error;
 
-    const page = (data ?? []) as RemoteTaskPayload[];
+    const page = (data ?? []) as RemoteTaskRecord[];
     tasks.push(...page);
 
     if (page.length < pageSize) break;

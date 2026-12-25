@@ -22,20 +22,50 @@ export async function getPendingOperations(
 }
 
 /**
- * Retrieves pending operations whose dependencies are completed.
- *
- * An operation is eligible when:
- * 1. It has no dependency, OR
- * 2. Its dependency has status COMPLETED.
+ * Counts currently eligible operations for accurate sync-start logging.
  */
+export async function getEligibleOperationCount(
+  db: SQLite.SQLiteDatabase,
+  userId: string,
+): Promise<number> {
+  const now = new Date().toISOString();
+  const result = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) AS total
+     FROM sync_queue AS queue
+     WHERE queue.status = 'PENDING'
+       AND queue.user_id = ?
+       AND (
+         queue.entity_type = 'activity'
+         OR NOT EXISTS (
+           SELECT 1
+           FROM sync_conflicts AS conflict
+           WHERE conflict.entity_type = queue.entity_type
+             AND conflict.entity_id = queue.entity_id
+             AND conflict.user_id = queue.user_id
+             AND conflict.status = 'OPEN'
+         )
+       )
+       AND (queue.next_retry_at IS NULL OR queue.next_retry_at <= ?)
+       AND (
+         queue.depends_on_operation_id IS NULL
+         OR EXISTS (
+           SELECT 1
+           FROM sync_queue AS dependency
+           WHERE dependency.id = queue.depends_on_operation_id
+             AND dependency.status = 'COMPLETED'
+         )
+       )`,
+    userId,
+    now,
+  );
+  return result?.total ?? 0;
+}
+
 /**
  * Retrieves operations that are ready to synchronize.
  *
- * Includes:
- * - New pending operations.
- * - Failed operations whose retry time has arrived.
- * - Operations whose parent dependency has completed.
- *
+ * Includes new operations and retry-scheduled operations (which are returned
+ * to PENDING by the retry scheduler). Excludes entities with an OPEN conflict.
  * Only retrieves operations belonging to the authenticated user.
  */
 export async function getEligibleOperations(
@@ -50,6 +80,17 @@ export async function getEligibleOperations(
      FROM sync_queue AS queue
      WHERE queue.status = 'PENDING'
        AND queue.user_id = ?
+       AND (
+         queue.entity_type = 'activity'
+         OR NOT EXISTS (
+           SELECT 1
+           FROM sync_conflicts AS conflict
+           WHERE conflict.entity_type = queue.entity_type
+             AND conflict.entity_id = queue.entity_id
+             AND conflict.user_id = queue.user_id
+             AND conflict.status = 'OPEN'
+         )
+       )
        AND (
          queue.next_retry_at IS NULL
          OR queue.next_retry_at <= ?
@@ -155,6 +196,30 @@ export async function markOperationFailed(
     operationId,
   );
 
+  return result.changes === 1;
+}
+
+/**
+ * Marks a queued operation as blocked by an unresolved version conflict.
+ */
+export async function markOperationBlockedByConflict(
+  db: SQLite.SQLiteDatabase,
+  operationId: string,
+  errorMessage: string,
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = await db.runAsync(
+    `UPDATE sync_queue
+     SET status = 'FAILED',
+         last_error = ?,
+         next_retry_at = NULL,
+         processing_started_at = NULL,
+         updated_at = ?
+     WHERE id = ? AND status = 'PENDING'`,
+    errorMessage,
+    now,
+    operationId,
+  );
   return result.changes === 1;
 }
 

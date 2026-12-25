@@ -1,6 +1,7 @@
 import * as Crypto from "expo-crypto";
 
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
+import { updateOpenConflictLocalSnapshot } from "../sync/syncConflictResolver";
 
 import { insertActivityInTransaction } from "./activityRepository";
 
@@ -187,6 +188,14 @@ const queueCommentUpdate = async (
 
     return;
   }
+
+  const conflictUpdated = await updateOpenConflictLocalSnapshot(db, {
+    entityType: "comment",
+    entityId: comment.id,
+    userId: comment.user_id,
+    localPayload: comment as unknown as Record<string, unknown>,
+  });
+  if (conflictUpdated) return;
 
   // Reuse an existing pending UPDATE.
   const existingUpdate = await db.getFirstAsync<{

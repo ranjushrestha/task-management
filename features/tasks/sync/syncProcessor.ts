@@ -31,14 +31,19 @@ import type {
 } from "./sync.types";
 
 import {
+  getEligibleOperationCount,
   getEligibleOperations,
+  markOperationBlockedByConflict,
   markOperationComplete,
   markOperationFailed,
   markOperationProcessing,
   recoverStuckOperations,
 } from "./syncQueueRepository";
 
-import { saveSyncConflict } from "./syncConflictResolver";
+import {
+  saveSyncConflict,
+  updateOpenConflictLocalSnapshot,
+} from "./syncConflictResolver";
 import {
   logOperationCompleted,
   logOperationFailed,
@@ -161,27 +166,24 @@ function parseQueuePayload(operation: SyncQueueItem): Record<string, unknown> {
 async function createRemoteEntity(
   entityType: SyncEntityType,
   payload: Record<string, unknown>,
-): Promise<void> {
+): Promise<number | null> {
   const remotePayload = buildRemotePayload(entityType, payload);
 
   switch (entityType) {
     case "task":
-      await createRemoteTask(
+      return await createRemoteTask(
         remotePayload as Parameters<typeof createRemoteTask>[0],
       );
-      return;
 
     case "subtask":
-      await createRemoteSubtask(
+      return await createRemoteSubtask(
         remotePayload as Parameters<typeof createRemoteSubtask>[0],
       );
-      return;
 
     case "comment":
-      await createRemoteComment(
+      return await createRemoteComment(
         remotePayload as Parameters<typeof createRemoteComment>[0],
       );
-      return;
 
     case "activity": {
       const { error } = await supabase
@@ -189,7 +191,7 @@ async function createRemoteEntity(
         .upsert(remotePayload, { onConflict: "id" });
 
       if (error) throw error;
-      return;
+      return null;
     }
 
     default:
@@ -302,9 +304,12 @@ async function executeRemoteOperation(
   payload: Record<string, unknown>,
 ): Promise<RemoteVersionUpdateResult | null> {
   switch (operation.operation) {
-    case "CREATE":
-      await createRemoteEntity(operation.entity_type, payload);
-      return null;
+    case "CREATE": {
+      const version = await createRemoteEntity(operation.entity_type, payload);
+      return version === null
+        ? null
+        : { status: "success", data: null, version };
+    }
 
     case "UPDATE":
       return await updateRemoteEntity(
@@ -354,6 +359,7 @@ async function updateLocalSyncStatus(
   operation: SyncQueueItem,
   payload: Record<string, unknown>,
   confirmedServerVersion: number | null = null,
+  confirmedServerData: Record<string, unknown> | null = null,
 ): Promise<void> {
   const table = getLocalTable(operation.entity_type);
   const payloadVersion =
@@ -367,7 +373,6 @@ async function updateLocalSyncStatus(
       await db.runAsync(
         `UPDATE ${table}
          SET sync_status = 'synced',
-             server_version = server_version + 1,
              last_sync_error = NULL
          WHERE id = ?`,
         operation.entity_id,
@@ -390,6 +395,55 @@ async function updateLocalSyncStatus(
       confirmedServerVersion,
       operation.entity_id,
     );
+
+    if (operation.operation === "CREATE") {
+      const createdRow = await db.getFirstAsync<{ server_version: number }>(
+        `SELECT server_version FROM ${table} WHERE id = ?`,
+        operation.entity_id,
+      );
+
+      if (createdRow) {
+        await db.runAsync(
+          `UPDATE sync_queue
+           SET base_version = ?,
+               base_payload = ?,
+               updated_at = ?
+           WHERE entity_type = ?
+             AND entity_id = ?
+             AND operation = 'UPDATE'
+             AND status = 'PENDING'`,
+          createdRow.server_version,
+          JSON.stringify(payload),
+          new Date().toISOString(),
+          operation.entity_type,
+          operation.entity_id,
+        );
+      }
+    }
+
+    if (
+      operation.operation === "UPDATE" &&
+      confirmedServerVersion !== null &&
+      confirmedServerData !== null
+    ) {
+      await db.runAsync(
+        `UPDATE sync_queue
+         SET base_version = ?,
+             base_payload = ?,
+             updated_at = ?
+         WHERE entity_type = ?
+           AND entity_id = ?
+           AND operation = 'UPDATE'
+           AND status = 'PENDING'
+           AND id != ?`,
+        confirmedServerVersion,
+        JSON.stringify(confirmedServerData),
+        new Date().toISOString(),
+        operation.entity_type,
+        operation.entity_id,
+        operation.id,
+      );
+    }
     return;
   }
 
@@ -468,6 +522,21 @@ function valuesEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 
+function isRemoteStateAlreadyApplied(
+  entityType: SyncEntityType,
+  localPayload: Record<string, unknown>,
+  serverPayload: Record<string, unknown>,
+): boolean {
+  const fields = getEditableFields(entityType);
+  const changedFields = fields.filter((field) => field in localPayload);
+  return (
+    changedFields.length > 0 &&
+    changedFields.every((field) =>
+      valuesEqual(localPayload[field], serverPayload[field]),
+    )
+  );
+}
+
 function findConflictingFields(
   entityType: SyncEntityType,
   base: Record<string, unknown>,
@@ -521,6 +590,17 @@ async function persistVersionConflict(
       result.data,
     ),
   });
+
+  // server_version means the latest server version we have observed, even
+  // while the local content remains unresolved and unsynchronized.
+  const table = getLocalTable(operation.entity_type);
+  await db.runAsync(
+    `UPDATE ${table}
+     SET server_version = ?
+     WHERE id = ?`,
+    result.version,
+    operation.entity_id,
+  );
 }
 
 /**
@@ -549,6 +629,46 @@ export async function processOneOperation(
   db: SQLite.SQLiteDatabase,
   operation: SyncQueueItem,
 ): Promise<SyncOperationResult> {
+  if (
+    operation.operation === "UPDATE" &&
+    operation.entity_type !== "activity"
+  ) {
+    const openConflict = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_conflicts
+       WHERE entity_type = ?
+         AND entity_id = ?
+         AND user_id = ?
+         AND status = 'OPEN'
+       LIMIT 1`,
+      operation.entity_type,
+      operation.entity_id,
+      operation.user_id,
+    );
+
+    if (openConflict) {
+      const blockedPayload = parseQueuePayload(operation);
+      const message = `Blocked by unresolved conflict for ${operation.entity_type} ${operation.entity_id}.`;
+      await db.withTransactionAsync(async () => {
+        await updateOpenConflictLocalSnapshot(db, {
+          entityType: operation.entity_type as "task" | "subtask" | "comment",
+          entityId: operation.entity_id,
+          userId: operation.user_id,
+          localPayload: blockedPayload,
+        });
+        await markOperationBlockedByConflict(db, operation.id, message);
+        await updateLocalSyncError(db, operation, message, true);
+      });
+      return {
+        success: false,
+        operationId: operation.id,
+        entityType: operation.entity_type,
+        entityId: operation.entity_id,
+        error: message,
+      };
+    }
+  }
+
   const claimed = await markOperationProcessing(db, operation.id);
 
   if (!claimed) {
@@ -573,11 +693,26 @@ export async function processOneOperation(
 
     const remoteResult = await executeRemoteOperation(operation, payload);
 
-    if (remoteResult && remoteResult.status === "conflict") {
-      await persistVersionConflict(db, operation, payload, remoteResult);
+    if (
+      remoteResult &&
+      remoteResult.status === "conflict" &&
+      remoteResult.data &&
+      isRemoteStateAlreadyApplied(
+        operation.entity_type,
+        payload,
+        remoteResult.data,
+      )
+    ) {
+      // The previous attempt may have reached Supabase but crashed before the
+      // local queue was committed. Treat matching remote values as idempotent success.
+      remoteResult.status = "success";
+    } else if (remoteResult && remoteResult.status === "conflict") {
       const message = `Version conflict detected for ${operation.entity_type} ${operation.entity_id}. Review the OPEN conflict in sync_conflicts.`;
-      await markOperationFailed(db, operation.id, message);
-      await updateLocalSyncError(db, operation, message, true);
+      await db.withTransactionAsync(async () => {
+        await persistVersionConflict(db, operation, payload, remoteResult);
+        await markOperationFailed(db, operation.id, message);
+        await updateLocalSyncError(db, operation, message, true);
+      });
       logOperationFailed(
         operation.id,
         operation.entity_type,
@@ -608,21 +743,37 @@ export async function processOneOperation(
       };
     }
 
-    // Update local status only after Supabase confirms the operation.
-    await updateLocalSyncStatus(
-      db,
-      operation,
-      payload,
-      remoteResult?.version ?? null,
-    );
-
-    const completed = await markOperationComplete(db, operation.id);
-
-    if (!completed) {
+    if (
+      operation.operation === "UPDATE" &&
+      operation.entity_type !== "activity" &&
+      (typeof remoteResult?.version !== "number" ||
+        !Number.isFinite(remoteResult.version) ||
+        !remoteResult.data)
+    ) {
       throw new Error(
-        "Remote operation succeeded, but the local queue could not be marked completed.",
+        `Successful ${operation.entity_type} UPDATE did not return a valid server version.`,
       );
     }
+
+    // Commit local version metadata and queue completion together. This closes
+    // the local crash window between updating server_version and completing
+    // the durable outbox operation.
+    await db.withTransactionAsync(async () => {
+      await updateLocalSyncStatus(
+        db,
+        operation,
+        payload,
+        remoteResult?.version ?? null,
+        remoteResult?.data ?? null,
+      );
+
+      const completed = await markOperationComplete(db, operation.id);
+      if (!completed) {
+        throw new Error(
+          "Remote operation succeeded, but the local queue could not be marked completed.",
+        );
+      }
+    });
 
     logOperationCompleted(
       operation.id,
@@ -731,7 +882,8 @@ export async function processSyncQueue(): Promise<SyncResult> {
 
   await recoverStuckOperations(db);
 
-  logSyncStarted(0);
+  const eligibleCount = await getEligibleOperationCount(db, user.id);
+  logSyncStarted(eligibleCount);
 
   // Continue until no more immediately eligible operations exist.
   while (true) {

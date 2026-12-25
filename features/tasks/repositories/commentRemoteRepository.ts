@@ -10,12 +10,14 @@ export type RemoteCommentPayload = Pick<
   "id" | "task_id" | "user_id" | "content" | "created_at" | "updated_at"
 >;
 
+export type RemoteCommentRecord = RemoteCommentPayload & { version: number };
+
 const COMMENT_TABLE = "task_comments";
 
 export interface CommentVersionUpdateResult {
   status: "success" | "conflict" | "not_found" | "unauthorized";
   version: number | null;
-  data: RemoteCommentPayload | null;
+  data: RemoteCommentRecord | null;
 }
 
 /**
@@ -23,14 +25,18 @@ export interface CommentVersionUpdateResult {
  */
 export async function createRemoteComment(
   comment: RemoteCommentPayload,
-): Promise<void> {
-  const { error } = await supabase.from(COMMENT_TABLE).upsert(comment, {
-    onConflict: "id",
-  });
+): Promise<number> {
+  const { data, error } = await supabase
+    .from(COMMENT_TABLE)
+    .upsert(comment, { onConflict: "id" })
+    .select("version")
+    .single();
 
-  if (error) {
-    throw error;
+  if (error) throw error;
+  if (typeof data?.version !== "number") {
+    throw new Error("Comment CREATE did not return a valid server version.");
   }
+  return data.version;
 }
 
 /**
@@ -76,10 +82,10 @@ export async function deleteRemoteComment(commentId: string): Promise<void> {
  */
 export async function getRemoteComments(
   taskId: string,
-): Promise<RemoteCommentPayload[]> {
+): Promise<RemoteCommentRecord[]> {
   const { data, error } = await supabase
     .from(COMMENT_TABLE)
-    .select("id, task_id, user_id, content, created_at, updated_at")
+    .select("id, task_id, user_id, content, created_at, updated_at, version")
     .eq("task_id", taskId)
     .order("created_at", { ascending: true });
 
@@ -87,13 +93,13 @@ export async function getRemoteComments(
     throw error;
   }
 
-  return (data ?? []) as RemoteCommentPayload[];
+  return (data ?? []) as RemoteCommentRecord[];
 }
 
 export async function getRemoteCommentsForTasks(
   taskIds: string[],
-): Promise<RemoteCommentPayload[]> {
-  const results: RemoteCommentPayload[] = [];
+): Promise<RemoteCommentRecord[]> {
+  const results: RemoteCommentRecord[] = [];
   const chunkSize = 100;
   const pageSize = 1000;
 
@@ -104,14 +110,14 @@ export async function getRemoteCommentsForTasks(
     while (true) {
       const { data, error } = await supabase
         .from(COMMENT_TABLE)
-        .select("id,task_id,user_id,content,created_at,updated_at")
+        .select("id,task_id,user_id,content,created_at,updated_at,version")
         .in("task_id", taskIdChunk)
         .order("created_at", { ascending: true })
         .range(from, from + pageSize - 1);
 
       if (error) throw error;
 
-      const page = (data ?? []) as RemoteCommentPayload[];
+      const page = (data ?? []) as RemoteCommentRecord[];
       results.push(...page);
 
       if (page.length < pageSize) break;

@@ -3,6 +3,7 @@ import type * as SQLite from "expo-sqlite";
 
 import NetInfo from "@react-native-community/netinfo";
 import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
+import { updateOpenConflictLocalSnapshot } from "../sync/syncConflictResolver";
 import { syncNow } from "../sync/syncEngine";
 
 import type { TaskActivity } from "../types/activity.types";
@@ -137,6 +138,14 @@ async function queueTaskUpdate(
 
     return;
   }
+
+  const conflictUpdated = await updateOpenConflictLocalSnapshot(db, {
+    entityType: "task",
+    entityId: task.id,
+    userId,
+    localPayload: task as unknown as Record<string, unknown>,
+  });
+  if (conflictUpdated) return;
 
   const pendingUpdate = await db.getFirstAsync<{
     id: string;

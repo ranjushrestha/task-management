@@ -1,14 +1,14 @@
 import type * as SQLite from "expo-sqlite";
 
 import { RemoteActivityPayload } from "../repositories/activityRemoteRepository";
-import type { RemoteCommentPayload } from "../repositories/commentRemoteRepository";
-import type { RemoteSubtaskPayload } from "../repositories/subtaskRemoteRepository";
-import type { RemoteTaskPayload } from "../repositories/taskRemoteRepository";
+import type { RemoteCommentRecord } from "../repositories/commentRemoteRepository";
+import type { RemoteSubtaskRecord } from "../repositories/subtaskRemoteRepository";
+import type { RemoteTaskRecord } from "../repositories/taskRemoteRepository";
 
 export interface PullData {
-  tasks: RemoteTaskPayload[];
-  subtasks: RemoteSubtaskPayload[];
-  comments: RemoteCommentPayload[];
+  tasks: RemoteTaskRecord[];
+  subtasks: RemoteSubtaskRecord[];
+  comments: RemoteCommentRecord[];
   activities: RemoteActivityPayload[];
 }
 
@@ -27,7 +27,7 @@ export async function savePulledDataLocally(
         completed_at, sync_status, local_version, server_version,
         server_updated_at, is_deleted, last_sync_error
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 1, 0, ?, 0, NULL)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 1, ?, ?, 0, NULL)
       ON CONFLICT(id) DO UPDATE SET
         user_id = excluded.user_id,
         title = excluded.title,
@@ -41,7 +41,8 @@ export async function savePulledDataLocally(
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         completed_at = excluded.completed_at,
-        server_updated_at = excluded.server_updated_at,
+        server_version = excluded.server_version,
+         server_updated_at = excluded.server_updated_at,
         is_deleted = 0
       WHERE tasks.sync_status = 'synced'`,
       task.id,
@@ -57,6 +58,7 @@ export async function savePulledDataLocally(
       task.created_at,
       task.updated_at,
       task.completed_at,
+      task.version,
       task.updated_at,
     );
   }
@@ -68,14 +70,15 @@ export async function savePulledDataLocally(
         sync_status, local_version, server_version,
         server_updated_at, is_deleted, last_sync_error
       )
-      VALUES (?, ?, ?, ?, ?, ?, 'synced', 1, 0, ?, 0, NULL)
+      VALUES (?, ?, ?, ?, ?, ?, 'synced', 1, ?, ?, 0, NULL)
       ON CONFLICT(id) DO UPDATE SET
         task_id = excluded.task_id,
         title = excluded.title,
         is_completed = excluded.is_completed,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
-        server_updated_at = excluded.server_updated_at,
+        server_version = excluded.server_version,
+         server_updated_at = excluded.server_updated_at,
         is_deleted = 0
       WHERE subtasks.sync_status = 'synced'`,
       subtask.id,
@@ -84,6 +87,7 @@ export async function savePulledDataLocally(
       subtask.is_completed ? 1 : 0,
       subtask.created_at,
       subtask.updated_at,
+      subtask.version,
       subtask.updated_at,
     );
   }
@@ -95,14 +99,15 @@ export async function savePulledDataLocally(
         sync_status, local_version, server_version,
         server_updated_at, is_deleted, last_sync_error
       )
-      VALUES (?, ?, ?, ?, ?, ?, 'synced', 1, 0, ?, 0, NULL)
+      VALUES (?, ?, ?, ?, ?, ?, 'synced', 1, ?, ?, 0, NULL)
       ON CONFLICT(id) DO UPDATE SET
         task_id = excluded.task_id,
         user_id = excluded.user_id,
         content = excluded.content,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
-        server_updated_at = excluded.server_updated_at,
+        server_version = excluded.server_version,
+         server_updated_at = excluded.server_updated_at,
         is_deleted = 0
       WHERE task_comments.sync_status = 'synced'`,
       comment.id,
@@ -111,6 +116,7 @@ export async function savePulledDataLocally(
       comment.content,
       comment.created_at,
       comment.updated_at,
+      comment.version,
       comment.updated_at,
     );
   }
