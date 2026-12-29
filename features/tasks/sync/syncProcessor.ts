@@ -40,6 +40,7 @@ import {
   recoverStuckOperations,
 } from "./syncQueueRepository";
 
+import { emitSyncConflictChanged } from "./syncConflictEvents";
 import {
   saveSyncConflict,
   updateOpenConflictLocalSnapshot,
@@ -626,6 +627,87 @@ function getErrorMessage(error: unknown): string {
 }
 
 /**
+ * Closes the conflict associated with a resolution UPDATE.
+ *
+ * This must run inside the same SQLite transaction that updates local
+ * sync metadata and completes the queue operation.
+ */
+async function completeResolutionConflict(
+  db: SQLite.SQLiteDatabase,
+  operation: SyncQueueItem,
+  payload: Record<string, unknown>,
+): Promise<{
+  entityType: "task" | "subtask" | "comment";
+  entityId: string;
+  userId: string;
+} | null> {
+  const conflictId = operation.resolution_conflict_id;
+  if (!conflictId) return null;
+
+  const conflict = await db.getFirstAsync<{
+    id: string;
+    entity_type: "task" | "subtask" | "comment";
+    entity_id: string;
+    user_id: string;
+    local_payload: string;
+    status: string;
+  }>(
+    `SELECT id, entity_type, entity_id, user_id, local_payload, status
+     FROM sync_conflicts
+     WHERE id = ?
+       AND entity_type = ?
+       AND entity_id = ?
+       AND user_id = ?
+     LIMIT 1`,
+    conflictId,
+    operation.entity_type,
+    operation.entity_id,
+    operation.user_id,
+  );
+
+  if (!conflict || conflict.status !== "OPEN") {
+    throw new Error(
+      `Resolution conflict ${conflictId} is missing or is no longer OPEN.`,
+    );
+  }
+
+  const localPayload = JSON.parse(conflict.local_payload) as Record<
+    string,
+    unknown
+  >;
+  const fields = getEditableFields(operation.entity_type);
+  const isLocalResolution = fields.every((field) =>
+    valuesEqual(payload[field], localPayload[field]),
+  );
+  const status = isLocalResolution ? "RESOLVED_LOCAL" : "RESOLVED_MERGED";
+
+  const result = await db.runAsync(
+    `UPDATE sync_conflicts
+     SET status = ?,
+         resolution_payload = ?,
+         resolved_at = ?
+     WHERE id = ?
+       AND status = 'OPEN'`,
+    status,
+    JSON.stringify(payload),
+    new Date().toISOString(),
+    conflictId,
+  );
+
+  if (result.changes !== 1) {
+    throw new Error(
+      `Conflict ${conflictId} could not be closed after successful remote synchronization.`,
+    );
+  }
+
+  return {
+    entityType: conflict.entity_type,
+    entityId: conflict.entity_id,
+    userId: conflict.user_id,
+  };
+}
+
+/**
  * Processes one queue operation.
  */
 export async function processOneOperation(
@@ -643,13 +725,19 @@ export async function processOneOperation(
          AND entity_id = ?
          AND user_id = ?
          AND status = 'OPEN'
+       AND (? IS NULL OR id = ?)
        LIMIT 1`,
       operation.entity_type,
       operation.entity_id,
       operation.user_id,
+      operation.resolution_conflict_id,
+      operation.resolution_conflict_id,
     );
 
-    if (openConflict) {
+    const isThisConflictResolution =
+      !!openConflict && operation.resolution_conflict_id === openConflict.id;
+
+    if (openConflict && !isThisConflictResolution) {
       const blockedPayload = parseQueuePayload(operation);
       const message = `Blocked by unresolved conflict for ${operation.entity_type} ${operation.entity_id}.`;
       await db.withTransactionAsync(async () => {
@@ -662,6 +750,38 @@ export async function processOneOperation(
         await markOperationBlockedByConflict(db, operation.id, message);
         await updateLocalSyncError(db, operation, message, true);
       });
+      return {
+        success: false,
+        operationId: operation.id,
+        entityType: operation.entity_type,
+        entityId: operation.entity_id,
+        error: message,
+      };
+    }
+  }
+
+  // A resolution UPDATE must still point to the exact OPEN conflict it
+  // was created for. Never let a stale resolution operation bypass the guard.
+  if (operation.resolution_conflict_id) {
+    const linkedConflict = await db.getFirstAsync<{ id: string }>(
+      `SELECT id
+       FROM sync_conflicts
+       WHERE id = ?
+         AND entity_type = ?
+         AND entity_id = ?
+         AND user_id = ?
+         AND status = 'OPEN'
+       LIMIT 1`,
+      operation.resolution_conflict_id,
+      operation.entity_type,
+      operation.entity_id,
+      operation.user_id,
+    );
+
+    if (!linkedConflict) {
+      const message = `Resolution conflict ${operation.resolution_conflict_id} is no longer OPEN or does not match this operation.`;
+      await markOperationBlockedByConflict(db, operation.id, message);
+      await updateLocalSyncError(db, operation, message, true);
       return {
         success: false,
         operationId: operation.id,
@@ -761,6 +881,14 @@ export async function processOneOperation(
     // Commit local version metadata and queue completion together. This closes
     // the local crash window between updating server_version and completing
     // the durable outbox operation.
+    const resolvedConflictEvent: {
+      value: {
+        entityType: "task" | "subtask" | "comment";
+        entityId: string;
+        userId: string;
+      } | null;
+    } = { value: null };
+
     await db.withTransactionAsync(async () => {
       await updateLocalSyncStatus(
         db,
@@ -770,6 +898,12 @@ export async function processOneOperation(
         remoteResult?.data ?? null,
       );
 
+      resolvedConflictEvent.value = await completeResolutionConflict(
+        db,
+        operation,
+        payload,
+      );
+
       const completed = await markOperationComplete(db, operation.id);
       if (!completed) {
         throw new Error(
@@ -777,6 +911,10 @@ export async function processOneOperation(
         );
       }
     });
+
+    if (resolvedConflictEvent.value) {
+      emitSyncConflictChanged(resolvedConflictEvent.value);
+    }
 
     logOperationCompleted(
       operation.id,

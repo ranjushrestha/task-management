@@ -52,6 +52,9 @@ export interface SyncQueueItem {
 
   idempotency_key: string;
 
+  /** Conflict this UPDATE was created to resolve, if any. */
+  resolution_conflict_id: string | null;
+
   /**
    * Queue operation that must complete before this one.
    */

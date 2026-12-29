@@ -3,6 +3,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 import { startSyncNetworkListener } from "../features/tasks/sync/syncNetworkListener";
 import { pullRemoteData } from "../features/tasks/sync/syncPull";
+import { startSyncRealtimeListener } from "../features/tasks/sync/syncRealtimeListener";
 import { supabase } from "../lib/supabase";
 
 type AuthContextType = {
@@ -68,8 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Pull remote data first, then start the network listener.
-  // This prevents the initial push queue run from racing the first pull.
+  // Start Realtime before the initial pull so changes during the pull are not missed.
+  // Start the push listener only after the initial pull to avoid racing local initialization.
   useEffect(() => {
     if (!authInitialized) return;
 
@@ -82,11 +83,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let mounted = true;
     let stopNetworkListener: (() => void) | null = null;
+    let stopRealtimeListener: (() => void) | null = null;
 
     async function initializeUserSync() {
       setIsLoading(true);
 
       try {
+        // Subscribe first so changes made during the initial pull are not missed.
+        console.log("[AUTH] Starting Supabase Realtime listener.");
+        stopRealtimeListener = startSyncRealtimeListener(userId ?? "");
+
         console.log("[SYNC][PULL] Initial pull started", { userId });
 
         const result = await pullRemoteData();
@@ -110,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
       stopNetworkListener?.();
+      stopRealtimeListener?.();
     };
   }, [authInitialized, session?.user.id]);
 

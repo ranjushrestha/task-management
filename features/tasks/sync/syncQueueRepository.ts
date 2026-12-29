@@ -35,14 +35,31 @@ export async function getEligibleOperationCount(
      WHERE queue.status = 'PENDING'
        AND queue.user_id = ?
        AND (
-         queue.entity_type = 'activity'
-         OR NOT EXISTS (
-           SELECT 1
-           FROM sync_conflicts AS conflict
-           WHERE conflict.entity_type = queue.entity_type
-             AND conflict.entity_id = queue.entity_id
-             AND conflict.user_id = queue.user_id
-             AND conflict.status = 'OPEN'
+         (
+           queue.resolution_conflict_id IS NOT NULL
+           AND EXISTS (
+             SELECT 1
+             FROM sync_conflicts AS resolution
+             WHERE resolution.id = queue.resolution_conflict_id
+               AND resolution.entity_type = queue.entity_type
+               AND resolution.entity_id = queue.entity_id
+               AND resolution.user_id = queue.user_id
+               AND resolution.status = 'OPEN'
+           )
+         )
+         OR (
+           queue.resolution_conflict_id IS NULL
+           AND (
+             queue.entity_type = 'activity'
+             OR NOT EXISTS (
+               SELECT 1
+               FROM sync_conflicts AS conflict
+               WHERE conflict.entity_type = queue.entity_type
+                 AND conflict.entity_id = queue.entity_id
+                 AND conflict.user_id = queue.user_id
+                 AND conflict.status = 'OPEN'
+             )
+           )
          )
        )
        AND (queue.next_retry_at IS NULL OR queue.next_retry_at <= ?)
@@ -65,7 +82,8 @@ export async function getEligibleOperationCount(
  * Retrieves operations that are ready to synchronize.
  *
  * Includes new operations and retry-scheduled operations (which are returned
- * to PENDING by the retry scheduler). Excludes entities with an OPEN conflict.
+ * to PENDING by the retry scheduler). Excludes ordinary operations for entities
+ * with an OPEN conflict, but allows the specifically linked resolution UPDATE.
  * Only retrieves operations belonging to the authenticated user.
  */
 export async function getEligibleOperations(
@@ -81,14 +99,31 @@ export async function getEligibleOperations(
      WHERE queue.status = 'PENDING'
        AND queue.user_id = ?
        AND (
-         queue.entity_type = 'activity'
-         OR NOT EXISTS (
-           SELECT 1
-           FROM sync_conflicts AS conflict
-           WHERE conflict.entity_type = queue.entity_type
-             AND conflict.entity_id = queue.entity_id
-             AND conflict.user_id = queue.user_id
-             AND conflict.status = 'OPEN'
+         (
+           queue.resolution_conflict_id IS NOT NULL
+           AND EXISTS (
+             SELECT 1
+             FROM sync_conflicts AS resolution
+             WHERE resolution.id = queue.resolution_conflict_id
+               AND resolution.entity_type = queue.entity_type
+               AND resolution.entity_id = queue.entity_id
+               AND resolution.user_id = queue.user_id
+               AND resolution.status = 'OPEN'
+           )
+         )
+         OR (
+           queue.resolution_conflict_id IS NULL
+           AND (
+             queue.entity_type = 'activity'
+             OR NOT EXISTS (
+               SELECT 1
+               FROM sync_conflicts AS conflict
+               WHERE conflict.entity_type = queue.entity_type
+                 AND conflict.entity_id = queue.entity_id
+                 AND conflict.user_id = queue.user_id
+                 AND conflict.status = 'OPEN'
+             )
+           )
          )
        )
        AND (

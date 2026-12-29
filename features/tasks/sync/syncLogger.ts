@@ -93,15 +93,15 @@ function writeLog(entry: SyncLogEntry): void {
 
   switch (entry.level) {
     case "INFO":
-      console.info(prefix, output);
+      // console.info(prefix, output);
       break;
 
     case "WARN":
-      console.warn(prefix, output);
+      // console.warn(prefix, output);
       break;
 
     case "ERROR":
-      console.error(prefix, output);
+      // console.error(prefix, output);
       break;
   }
 }
