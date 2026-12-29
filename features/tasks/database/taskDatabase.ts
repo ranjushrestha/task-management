@@ -1,7 +1,10 @@
 import * as SQLite from "expo-sqlite";
+
 import { up as addSyncQueueBasePayload } from "../migration/002_add_sync_queue_base_payload";
 import { up as deduplicateOpenSyncConflicts } from "../migration/003_unique_open_sync_conflicts";
 import { up as addResolutionConflictId } from "../migration/004_add_resolution_conflict_id";
+import { up as enableCascadeDelete } from "../migration/005_cascade_delete";
+
 /**
  * Local-first database for tasks and their child records.
  *
@@ -13,7 +16,7 @@ import { up as addResolutionConflictId } from "../migration/004_add_resolution_c
  */
 
 const DATABASE_NAME = "task-management.db";
-const DATABASE_VERSION = 4;
+const DATABASE_VERSION = 5;
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -36,7 +39,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at TEXT NOT NULL,
   completed_at TEXT,
 
-  -- Local-first and optimistic-concurrency metadata.
   sync_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (sync_status IN ('synced', 'pending', 'syncing', 'failed')),
   local_version INTEGER NOT NULL DEFAULT 1,
@@ -60,7 +62,7 @@ CREATE TABLE IF NOT EXISTS subtasks (
   server_updated_at TEXT,
   is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
   last_sync_error TEXT,
-  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE RESTRICT
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS task_comments (
@@ -77,9 +79,8 @@ CREATE TABLE IF NOT EXISTS task_comments (
   server_updated_at TEXT,
   is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0, 1)),
   last_sync_error TEXT,
-  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE RESTRICT
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
-
 
 CREATE TABLE IF NOT EXISTS task_activity (
   id TEXT PRIMARY KEY NOT NULL,
@@ -99,14 +100,10 @@ CREATE TABLE IF NOT EXISTS task_activity (
 
   last_sync_error TEXT,
 
-  FOREIGN KEY (task_id)
-    REFERENCES tasks(id)
-    ON DELETE RESTRICT
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
 
-
--- Durable outbox. Entity type is required because IDs are unique only within
--- each entity table. Dependencies preserve parent-before-child sync ordering.
+-- Durable outbox.
 CREATE TABLE IF NOT EXISTS sync_queue (
   id TEXT PRIMARY KEY NOT NULL,
   entity_type TEXT NOT NULL
@@ -131,7 +128,7 @@ CREATE TABLE IF NOT EXISTS sync_queue (
     ON DELETE SET NULL
 );
 
--- Keep complete local and remote snapshots when a merge cannot be automatic.
+-- Conflict records.
 CREATE TABLE IF NOT EXISTS sync_conflicts (
   id TEXT PRIMARY KEY NOT NULL,
   entity_type TEXT NOT NULL
@@ -158,26 +155,37 @@ CREATE TABLE IF NOT EXISTS sync_metadata (
   updated_at TEXT NOT NULL
 );
 
+-- Indexes.
 CREATE INDEX IF NOT EXISTS idx_tasks_user_updated
   ON tasks(user_id, updated_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_status
   ON tasks(user_id, status, is_deleted);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_priority
   ON tasks(user_id, priority, is_deleted);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_category
   ON tasks(user_id, category, is_deleted);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_due_date
   ON tasks(user_id, due_date, is_deleted);
+
 CREATE INDEX IF NOT EXISTS idx_subtasks_task
   ON subtasks(task_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_comments_task
   ON task_comments(task_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_activity_task
   ON task_activity(task_id, created_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_sync_queue_ready
   ON sync_queue(status, next_retry_at, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_sync_queue_entity
   ON sync_queue(entity_type, entity_id, status);
+
 CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open
   ON sync_conflicts(user_id, status, created_at DESC);
 `;
@@ -187,6 +195,7 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
     databasePromise = (async () => {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
 
+      // Enable foreign-key enforcement on this connection.
       await db.execAsync("PRAGMA foreign_keys = ON;");
 
       const result = await db.getFirstAsync<{ user_version: number }>(
@@ -195,14 +204,14 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
 
       let currentVersion = result?.user_version ?? 0;
 
-      // Create the original database schema.
+      // Version 1: Create original database schema.
       if (currentVersion < 1) {
         await db.execAsync(INITIAL_SCHEMA);
         await db.execAsync("PRAGMA user_version = 1;");
         currentVersion = 1;
       }
 
-      // Version 2 migration.
+      // Version 2: Add sync queue base payload.
       if (currentVersion < 2) {
         await db.withTransactionAsync(async () => {
           await addSyncQueueBasePayload(db);
@@ -212,7 +221,7 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
         currentVersion = 2;
       }
 
-      // Version 3 migration: keep one active conflict per entity and user.
+      // Version 3: Keep one active conflict per entity and user.
       if (currentVersion < 3) {
         await db.withTransactionAsync(async () => {
           await deduplicateOpenSyncConflicts(db);
@@ -222,7 +231,7 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
         currentVersion = 3;
       }
 
-      // Version 4 migration: link resolution UPDATEs to their conflict row.
+      // Version 4: Link resolution UPDATEs to their conflict row.
       if (currentVersion < 4) {
         await db.withTransactionAsync(async () => {
           await addResolutionConflictId(db);
@@ -232,6 +241,34 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
         currentVersion = 4;
       }
 
+      // Version 5: Enable ON DELETE CASCADE for task child tables.
+      if (currentVersion < 5) {
+        // PRAGMA foreign_keys cannot be changed inside a transaction.
+        await db.execAsync("PRAGMA foreign_keys = OFF;");
+
+        try {
+          await db.withTransactionAsync(async () => {
+            await enableCascadeDelete(db);
+            await db.execAsync("PRAGMA user_version = 5;");
+          });
+
+          currentVersion = 5;
+        } finally {
+          // Restore foreign-key enforcement.
+          await db.execAsync("PRAGMA foreign_keys = ON;");
+        }
+      }
+
+      // Verify foreign-key enforcement.
+      const foreignKeyStatus = await db.getFirstAsync<{
+        foreign_keys: number;
+      }>("PRAGMA foreign_keys;");
+
+      if (foreignKeyStatus?.foreign_keys !== 1) {
+        throw new Error("SQLite foreign-key enforcement is disabled.");
+      }
+
+      // Verify database version.
       if (currentVersion !== DATABASE_VERSION) {
         throw new Error(
           `Database version mismatch. Current: ${currentVersion}, Expected: ${DATABASE_VERSION}`,
@@ -248,11 +285,14 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
   return databasePromise;
 }
 
-/** Run related local writes as one atomic SQLite transaction. */
+/**
+ * Run related local writes as one atomic SQLite transaction.
+ */
 export async function withTaskTransaction<T>(
   callback: (db: SQLite.SQLiteDatabase) => Promise<T>,
 ): Promise<T> {
   const db = await getTaskDatabase();
+
   let result!: T;
 
   await db.withTransactionAsync(async () => {
@@ -262,6 +302,9 @@ export async function withTaskTransaction<T>(
   return result;
 }
 
+/**
+ * Check database tables, task columns and foreign-key configuration.
+ */
 export async function checkTaskDatabase() {
   const db = await getTaskDatabase();
 
@@ -274,4 +317,28 @@ export async function checkTaskDatabase() {
   const columns = await db.getAllAsync(`PRAGMA table_info(tasks)`);
 
   console.log("TASK TABLE COLUMNS:", columns);
+
+  const version = await db.getFirstAsync(`PRAGMA user_version`);
+
+  console.log("DATABASE VERSION:", version);
+
+  const subtasksForeignKeys = await db.getAllAsync(
+    `PRAGMA foreign_key_list(subtasks)`,
+  );
+
+  const commentsForeignKeys = await db.getAllAsync(
+    `PRAGMA foreign_key_list(task_comments)`,
+  );
+
+  const activityForeignKeys = await db.getAllAsync(
+    `PRAGMA foreign_key_list(task_activity)`,
+  );
+
+  console.log("SUBTASK FOREIGN KEYS:", subtasksForeignKeys);
+  console.log("COMMENT FOREIGN KEYS:", commentsForeignKeys);
+  console.log("ACTIVITY FOREIGN KEYS:", activityForeignKeys);
+
+  const violations = await db.getAllAsync(`PRAGMA foreign_key_check`);
+
+  console.log("FOREIGN KEY VIOLATIONS:", violations);
 }

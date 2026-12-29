@@ -3,18 +3,17 @@ import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import {
-    ActivityIndicator,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { supabase } from "../../../lib/supabase";
-import SocialLogin from "./SocialLogin";
 
 const SignupForm = () => {
   const [email, setEmail] = useState("");
@@ -289,7 +288,7 @@ const SignupForm = () => {
           </View>
 
           {/* Social Login */}
-          <SocialLogin />
+          {/* <SocialLogin /> */}
 
           {/* Login Footer */}
           <View style={styles.loginContainer}>

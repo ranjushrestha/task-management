@@ -14,7 +14,6 @@ import {
   View,
 } from "react-native";
 import { supabase } from "../../../lib/supabase";
-import SocialLogin from "./SocialLogin";
 
 const LoginForm = () => {
   const [email, setEmail] = useState("");
@@ -211,7 +210,7 @@ const LoginForm = () => {
           </View>
 
           {/* Social Login */}
-          <SocialLogin />
+          {/* <SocialLogin /> */}
 
           {/* Signup Footer */}
           <View style={styles.signupContainer}>

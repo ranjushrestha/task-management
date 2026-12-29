@@ -2,9 +2,10 @@ import type { Session } from "@supabase/supabase-js";
 import React, { createContext, useContext, useEffect, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
+
 import { startSyncNetworkListener } from "../features/tasks/sync/syncNetworkListener";
 import { pullRemoteData } from "../features/tasks/sync/syncPull";
-import { startSyncRealtimeListener } from "../features/tasks/sync/syncRealtimeListener";
+import useSyncRealtimeListener from "../features/tasks/sync/syncRealtimeListener";
 import { supabase } from "../lib/supabase";
 
 type AuthContextType = {
@@ -72,12 +73,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Start Realtime before the initial pull so changes during the pull are not missed.
-  // Start the push listener only after the initial pull to avoid racing local initialization.
+  const userId = session?.user.id ?? null;
+
+  // Reactively subscribe and unsubscribe when the authenticated user changes.
+  useSyncRealtimeListener(authInitialized ? userId : null);
+
+  // Initial remote pull and network sync listener.
   useEffect(() => {
     if (!authInitialized) return;
-
-    const userId = session?.user.id;
 
     if (!userId) {
       setIsLoading(false);
@@ -86,22 +89,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let mounted = true;
     let stopNetworkListener: (() => void) | null = null;
-    let stopRealtimeListener: (() => void) | null = null;
 
     async function initializeUserSync() {
       setIsLoading(true);
 
       try {
-        // Subscribe first so changes made during the initial pull are not missed.
-        console.log("[AUTH] Starting Supabase Realtime listener.");
-        stopRealtimeListener = startSyncRealtimeListener(userId ?? "", () => {
-          console.log("[Realtime] Refreshing task queries.");
-
-          void queryClient.invalidateQueries({
-            queryKey: ["tasks"],
-          });
-        });
-
         console.log("[SYNC][PULL] Initial pull started", { userId });
 
         const result = await pullRemoteData();
@@ -125,9 +117,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
       stopNetworkListener?.();
-      stopRealtimeListener?.();
     };
-  }, [authInitialized, session?.user.id]);
+  }, [authInitialized, userId]);
 
   return (
     <AuthContext.Provider value={{ session, isLoading }}>
