@@ -173,9 +173,9 @@ const LoginForm = () => {
           </View>
 
           {/* Forgot Password */}
-          <Pressable style={styles.forgotPassword}>
+          {/* <Pressable style={styles.forgotPassword}>
             <Text style={styles.forgotText}>Forgot password?</Text>
-          </Pressable>
+          </Pressable> */}
 
           {/* Server Error */}
           {signinError !== "" && (

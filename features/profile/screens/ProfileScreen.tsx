@@ -12,7 +12,6 @@ import { LogoutButton } from "../../../components/LogoutButton";
 import { useTheme } from "../../../context/ThemeContext";
 import { supabase } from "../../../lib/supabase";
 import ProfileImage from "../components/ProfileImage";
-import TaskReminder from "../components/TaskReminder";
 import ThemeSegment from "../components/ThemeSegment";
 
 const ProfileScreen = () => {
@@ -90,7 +89,7 @@ const ProfileScreen = () => {
       </Text>
 
       <ThemeSegment value={mode} onChange={setMode} />
-      <TaskReminder />
+      {/* <TaskReminder /> */}
       <Pressable
         style={[
           styles.conflictButton,

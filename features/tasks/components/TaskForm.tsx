@@ -501,7 +501,7 @@ const TaskForm = ({
         </View>
 
         {/* Reminder */}
-        <View style={styles.inputGroup}>
+        {/* <View style={styles.inputGroup}>
           <View style={styles.labelRow}>
             <Text style={styles.label}>Reminder</Text>
 
@@ -550,7 +550,7 @@ const TaskForm = ({
           {errors.reminder_at && (
             <Text style={styles.errorText}>{errors.reminder_at}</Text>
           )}
-        </View>
+        </View> */}
 
         {/* Due Date Picker */}
         {activePicker === "dueDate" && (
@@ -564,7 +564,7 @@ const TaskForm = ({
         )}
 
         {/* Reminder Date Picker */}
-        {activePicker === "reminderDate" && (
+        {/* {activePicker === "reminderDate" && (
           <DateTimePicker
             key="reminder-date-picker"
             mode="date"
@@ -572,9 +572,9 @@ const TaskForm = ({
             minimumDate={new Date()}
             onChange={handleDateChange}
           />
-        )}
+        )} */}
 
-        {/* Reminder Time Picker */}
+        {/* Reminder Time Picker
         {activePicker === "reminderTime" && (
           <DateTimePicker
             key="reminder-time-picker"
@@ -583,7 +583,7 @@ const TaskForm = ({
             display="default"
             onChange={handleDateChange}
           />
-        )}
+        )} */}
 
         {/* Priority */}
         <View style={styles.inputGroup}>
