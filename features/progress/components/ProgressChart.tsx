@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import {
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+
+import { darkTheme, lightTheme } from "../../../constant/themes";
+import { useTheme } from "../../../context/ThemeContext";
 
 type DailyProgress = {
   date: string;
@@ -19,14 +22,6 @@ type ProgressScreenProps = {
   inProgressTasks?: number;
   todoTasks?: number;
   weeklyData?: DailyProgress[];
-  isDark?: boolean;
-};
-
-const COLORS = {
-  primary: "#6269C5",
-  lavender: "#DADDFC",
-  peach: "#F0D2B5",
-  blue: "#D6E8F2",
 };
 
 const getDateKey = (date: Date) => {
@@ -58,29 +53,14 @@ const ProgressChart = ({
   inProgressTasks = 0,
   todoTasks = 0,
   weeklyData = [],
-  isDark = false,
 }: ProgressScreenProps) => {
-  const [selectedDate, setSelectedDate] = useState(getDateKey(new Date()));
+  const { theme: themeMode } = useTheme();
 
-  const theme = isDark
-    ? {
-        background: "#15151D",
-        surface: "#22222D",
-        text: "#F5F5FA",
-        secondary: "#A2A2B2",
-        border: "#343442",
-        chart: "#292938",
-      }
-    : {
-        background: "#FFFFFF",
-        surface: "#F7F7FC",
-        text: "#252536",
-        secondary: "#858595",
-        border: "#EEEEF3",
-        chart: "#DADDFC",
-      };
+  const theme = themeMode === "dark" ? darkTheme : lightTheme;
 
   const styles = createStyles(theme);
+
+  const [selectedDate, setSelectedDate] = useState(getDateKey(new Date()));
 
   const weekDays = useMemo(() => getWeekDays(new Date()), []);
 
@@ -161,7 +141,9 @@ const ProgressChart = ({
                 style={[
                   styles.dayItem,
                   {
-                    backgroundColor: isSelected ? theme.text : theme.surface,
+                    backgroundColor: isSelected
+                      ? theme.primary
+                      : theme.secondaryBackground,
                   },
                 ]}
                 activeOpacity={0.8}
@@ -170,7 +152,7 @@ const ProgressChart = ({
                   style={[
                     styles.dayName,
                     {
-                      color: isSelected ? theme.background : theme.secondary,
+                      color: isSelected ? theme.textOnPrimary : theme.textMuted,
                     },
                   ]}
                 >
@@ -181,7 +163,7 @@ const ProgressChart = ({
                   style={[
                     styles.dayNumber,
                     {
-                      color: isSelected ? theme.background : theme.text,
+                      color: isSelected ? theme.textOnPrimary : theme.text,
                     },
                   ]}
                 >
@@ -228,10 +210,8 @@ const ProgressChart = ({
                         {
                           height: `${Math.max(height, 3)}%`,
                           backgroundColor: isSelected
-                            ? COLORS.primary
-                            : isDark
-                              ? "#45455A"
-                              : "#A8A8B8",
+                            ? theme.primary
+                            : theme.chartGrid,
                         },
                       ]}
                     />
@@ -241,7 +221,7 @@ const ProgressChart = ({
                     style={[
                       styles.barLabel,
                       {
-                        color: isSelected ? COLORS.primary : theme.secondary,
+                        color: isSelected ? theme.primary : theme.textMuted,
                         fontWeight: isSelected ? "700" : "400",
                       },
                     ]}
@@ -261,45 +241,74 @@ const ProgressChart = ({
 
         {/* Statistics */}
         <View style={styles.statsGrid}>
-          <View style={[styles.statCard, { backgroundColor: COLORS.peach }]}>
-            <Text style={styles.statNumber}>{completedTasks}</Text>
+          {/* Completed */}
+          <View
+            style={[
+              styles.statCard,
+              {
+                backgroundColor: theme.completedBackground,
+              },
+            ]}
+          >
+            <Text style={[styles.statNumber, { color: theme.completed }]}>
+              {completedTasks}
+            </Text>
 
             <Text style={styles.statLabel}>Completed tasks</Text>
 
             <Text style={styles.statIcon}>✓</Text>
           </View>
 
-          <View style={[styles.statCard, { backgroundColor: COLORS.blue }]}>
-            <Text style={styles.statNumber}>{totalTasks}</Text>
+          {/* Total */}
+          <View
+            style={[
+              styles.statCard,
+              {
+                backgroundColor: theme.infoBackground,
+              },
+            ]}
+          >
+            <Text style={[styles.statNumber, { color: theme.info }]}>
+              {totalTasks}
+            </Text>
 
             <Text style={styles.statLabel}>Total tasks</Text>
 
             <Text style={styles.statIcon}>▤</Text>
           </View>
 
-          <View style={[styles.statCard, { backgroundColor: COLORS.lavender }]}>
-            <Text style={styles.statNumber}>{inProgressTasks}</Text>
+          {/* In progress */}
+          <View
+            style={[
+              styles.statCard,
+              {
+                backgroundColor: theme.inProgressBackground,
+              },
+            ]}
+          >
+            <Text style={[styles.statNumber, { color: theme.inProgress }]}>
+              {inProgressTasks}
+            </Text>
 
             <Text style={styles.statLabel}>In progress</Text>
 
             <Text style={styles.statIcon}>◷</Text>
           </View>
 
+          {/* To do */}
           <View
             style={[
               styles.statCard,
               {
-                backgroundColor: isDark ? "#343442" : "#EEEEF3",
+                backgroundColor: theme.todoBackground,
               },
             ]}
           >
-            <Text style={[styles.statNumber, { color: theme.text }]}>
+            <Text style={[styles.statNumber, { color: theme.todo }]}>
               {todoTasks}
             </Text>
 
-            <Text style={[styles.statLabel, { color: theme.secondary }]}>
-              To do
-            </Text>
+            <Text style={styles.statLabel}>To do</Text>
 
             <Text style={styles.statIcon}>○</Text>
           </View>
@@ -315,7 +324,12 @@ const ProgressChart = ({
 
           <View style={styles.progressTrack}>
             <View
-              style={[styles.progressFill, { width: `${completionRate}%` }]}
+              style={[
+                styles.progressFill,
+                {
+                  width: `${completionRate}%`,
+                },
+              ]}
             />
           </View>
 
@@ -332,14 +346,7 @@ const ProgressChart = ({
 
 export default ProgressChart;
 
-const createStyles = (theme: {
-  background: string;
-  surface: string;
-  text: string;
-  secondary: string;
-  border: string;
-  chart: string;
-}) =>
+const createStyles = (theme: typeof lightTheme) =>
   StyleSheet.create({
     safeArea: {
       flex: 1,
@@ -348,6 +355,7 @@ const createStyles = (theme: {
 
     container: {
       flex: 1,
+      backgroundColor: theme.background,
     },
 
     content: {
@@ -373,13 +381,15 @@ const createStyles = (theme: {
       height: 42,
       borderRadius: 24,
       backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
       justifyContent: "center",
       alignItems: "center",
     },
 
     headerIcon: {
       fontSize: 24,
-      color: theme.text,
+      color: theme.icon,
     },
 
     titleContainer: {
@@ -395,7 +405,7 @@ const createStyles = (theme: {
 
     subtitle: {
       fontSize: 14,
-      color: theme.secondary,
+      color: theme.textMuted,
       marginTop: 7,
     },
 
@@ -425,7 +435,9 @@ const createStyles = (theme: {
     },
 
     chartCard: {
-      backgroundColor: theme.chart,
+      backgroundColor: theme.statCard,
+      borderWidth: 1,
+      borderColor: theme.border,
       borderRadius: 22,
       padding: 18,
       marginBottom: 12,
@@ -446,7 +458,7 @@ const createStyles = (theme: {
 
     chartSubtitle: {
       fontSize: 11,
-      color: theme.secondary,
+      color: theme.textMuted,
       marginTop: 4,
     },
 
@@ -454,14 +466,14 @@ const createStyles = (theme: {
       height: 38,
       width: 38,
       borderRadius: 20,
-      backgroundColor: theme.text,
+      backgroundColor: theme.primary,
       justifyContent: "center",
       alignItems: "center",
     },
 
     chartArrow: {
       fontSize: 23,
-      color: theme.background,
+      color: theme.textOnPrimary,
     },
 
     chart: {
@@ -497,7 +509,7 @@ const createStyles = (theme: {
 
     selectedDayInfo: {
       fontSize: 11,
-      color: theme.secondary,
+      color: theme.textMuted,
       marginTop: 14,
       textAlign: "center",
     },
@@ -521,23 +533,24 @@ const createStyles = (theme: {
     statNumber: {
       fontSize: 32,
       fontWeight: "600",
-      color: "#29283B",
     },
 
     statLabel: {
       fontSize: 12,
-      color: "#555568",
+      color: theme.textSecondary,
       fontWeight: "500",
     },
 
     statIcon: {
       fontSize: 18,
-      color: "#555568",
+      color: theme.icon,
       alignSelf: "flex-end",
     },
 
     completionCard: {
-      backgroundColor: theme.surface,
+      backgroundColor: theme.statCard,
+      borderWidth: 1,
+      borderColor: theme.border,
       borderRadius: 20,
       padding: 18,
     },
@@ -558,25 +571,25 @@ const createStyles = (theme: {
     completionPercentage: {
       fontSize: 23,
       fontWeight: "700",
-      color: COLORS.primary,
+      color: theme.primary,
     },
 
     progressTrack: {
       height: 9,
       borderRadius: 10,
-      backgroundColor: theme.border,
+      backgroundColor: theme.progressTrack,
       overflow: "hidden",
     },
 
     progressFill: {
       height: "100%",
       borderRadius: 10,
-      backgroundColor: COLORS.primary,
+      backgroundColor: theme.progressFill,
     },
 
     completionSubtitle: {
       fontSize: 11,
-      color: theme.secondary,
+      color: theme.textMuted,
       marginTop: 10,
     },
   });

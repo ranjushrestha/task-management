@@ -15,21 +15,19 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../../../context/AuthContext";
+import { useTheme } from "../../../context/ThemeContext";
 import useCurrentUserId from "../../../hooks/useCurrentUserId";
 import useTasks from "../../tasks/hooks/useTasks";
 import type { Task } from "../../tasks/types/task.types";
 
-const COLORS = {
-  background: "#F7F7FC",
-  lavender: "#B8BDF0",
-  primary: "#6269B7",
-  dark: "#29283B",
-  muted: "#9291A1",
-  white: "#FFFFFF",
-};
-
 // Animated counter
-const AnimatedCounter = ({ value }: { value: number }) => {
+const AnimatedCounter = ({
+  value,
+  color,
+}: {
+  value: number;
+  color: string;
+}) => {
   const animatedValue = useRef(new Animated.Value(0)).current;
   const [displayValue, setDisplayValue] = useState(0);
 
@@ -53,7 +51,7 @@ const AnimatedCounter = ({ value }: { value: number }) => {
   }, [value, animatedValue]);
 
   return (
-    <Text style={styles.statCount}>
+    <Text style={[styles.statCount, { color }]}>
       {displayValue.toString().padStart(2, "0")}
     </Text>
   );
@@ -62,10 +60,12 @@ const AnimatedCounter = ({ value }: { value: number }) => {
 // Animated progress bar
 const AnimatedProgressBar = ({
   progress,
-  color = COLORS.primary,
+  color,
+  trackColor,
 }: {
   progress: number;
-  color?: string;
+  color: string;
+  trackColor: string;
 }) => {
   const animatedValue = useRef(new Animated.Value(0)).current;
 
@@ -84,7 +84,7 @@ const AnimatedProgressBar = ({
   });
 
   return (
-    <View style={styles.progressTrack}>
+    <View style={[styles.progressTrack, { backgroundColor: trackColor }]}>
       <Animated.View
         style={[
           styles.progressFill,
@@ -99,7 +99,11 @@ const AnimatedProgressBar = ({
 };
 
 // Skeleton loading component
-const DashboardSkeleton = () => {
+const DashboardSkeleton = ({
+  theme,
+}: {
+  theme: ReturnType<typeof useTheme>["theme"];
+}) => {
   const opacity = useRef(new Animated.Value(0.4)).current;
 
   useEffect(() => {
@@ -126,37 +130,123 @@ const DashboardSkeleton = () => {
   return (
     <Animated.View style={{ opacity }}>
       <View style={styles.skeletonHeader}>
-        <View style={styles.skeletonAvatar} />
+        <View
+          style={[styles.skeletonAvatar, { backgroundColor: theme.skeleton }]}
+        />
+
         <View style={{ gap: 7 }}>
-          <View style={[styles.skeletonLine, { width: 80 }]} />
-          <View style={[styles.skeletonLine, { width: 120 }]} />
+          <View
+            style={[
+              styles.skeletonLine,
+              { width: 80, backgroundColor: theme.skeleton },
+            ]}
+          />
+          <View
+            style={[
+              styles.skeletonLine,
+              { width: 120, backgroundColor: theme.skeleton },
+            ]}
+          />
         </View>
       </View>
 
       <View style={styles.skeletonHero}>
-        <View style={[styles.skeletonLine, { width: "75%", height: 35 }]} />
-        <View style={[styles.skeletonLine, { width: "55%", height: 35 }]} />
-        <View style={[styles.skeletonLine, { width: "85%" }]} />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "75%", height: 35, backgroundColor: theme.skeleton },
+          ]}
+        />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "55%", height: 35, backgroundColor: theme.skeleton },
+          ]}
+        />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "85%", backgroundColor: theme.skeleton },
+          ]}
+        />
       </View>
 
       <View style={styles.statsGrid}>
         {[1, 2, 3, 4].map((item) => (
-          <View key={item} style={styles.skeletonCard}>
-            <View style={[styles.skeletonLine, { width: 85 }]} />
-            <View style={[styles.skeletonLine, { width: 45, height: 30 }]} />
+          <View
+            key={item}
+            style={[styles.skeletonCard, { backgroundColor: theme.skeleton }]}
+          >
+            <View
+              style={[
+                styles.skeletonLine,
+                { width: 85, backgroundColor: theme.skeletonHighlight },
+              ]}
+            />
+            <View
+              style={[
+                styles.skeletonLine,
+                {
+                  width: 45,
+                  height: 30,
+                  backgroundColor: theme.skeletonHighlight,
+                },
+              ]}
+            />
           </View>
         ))}
       </View>
 
-      <View style={styles.skeletonTask}>
-        <View style={[styles.skeletonLine, { width: 90 }]} />
-        <View style={[styles.skeletonLine, { width: "80%", height: 20 }]} />
-        <View style={[styles.skeletonLine, { width: "60%" }]} />
+      <View
+        style={[
+          styles.skeletonTask,
+          {
+            backgroundColor: theme.card,
+            borderColor: theme.border,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: 90, backgroundColor: theme.skeleton },
+          ]}
+        />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "80%", height: 20, backgroundColor: theme.skeleton },
+          ]}
+        />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "60%", backgroundColor: theme.skeleton },
+          ]}
+        />
       </View>
 
-      <View style={styles.skeletonTask}>
-        <View style={[styles.skeletonLine, { width: 90 }]} />
-        <View style={[styles.skeletonLine, { width: "70%", height: 20 }]} />
+      <View
+        style={[
+          styles.skeletonTask,
+          {
+            backgroundColor: theme.card,
+            borderColor: theme.border,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: 90, backgroundColor: theme.skeleton },
+          ]}
+        />
+        <View
+          style={[
+            styles.skeletonLine,
+            { width: "70%", height: 20, backgroundColor: theme.skeleton },
+          ]}
+        />
       </View>
     </Animated.View>
   );
@@ -176,6 +266,8 @@ const formatTime = (date: string) => {
 };
 
 const HomeScreen = () => {
+  const { theme } = useTheme();
+
   const currentUserId = useCurrentUserId();
   const { session } = useAuth();
 
@@ -240,32 +332,32 @@ const HomeScreen = () => {
         title: "Today",
         count: todayTasks.length,
         icon: "calendar-outline" as const,
-        color: "#6269B7",
+        color: theme.primary,
         description: "Tasks due today",
       },
       {
         title: "To Do",
         count: todoTasks.length,
         icon: "clipboard-outline" as const,
-        color: "#8B78C8",
+        color: theme.medium,
         description: "Waiting to start",
       },
       {
         title: "In Progress",
         count: inProgressTasks.length,
         icon: "hourglass-outline" as const,
-        color: "#D29B50",
+        color: theme.pending,
         description: "Currently working",
       },
       {
         title: "Overdue",
         count: overdueTasks.length,
         icon: "alert-circle-outline" as const,
-        color: "#D46D75",
+        color: theme.error,
         description: "Past due date",
       },
     ];
-  }, [tasks]);
+  }, [tasks, theme]);
 
   const completedTasks = tasks.filter(
     (task) => task.status === "completed",
@@ -295,13 +387,13 @@ const HomeScreen = () => {
   const getPriorityColor = (priority: string) => {
     switch (priority) {
       case "critical":
-        return "#D95C68";
+        return theme.critical;
       case "high":
-        return "#E69A79";
+        return theme.high;
       case "medium":
-        return "#D5A64F";
+        return theme.medium;
       default:
-        return "#72A88B";
+        return theme.low;
     }
   };
 
@@ -319,13 +411,22 @@ const HomeScreen = () => {
   const renderTask = (task: Task) => (
     <Pressable
       key={task.id}
-      style={({ pressed }) => [styles.taskCard, pressed && { opacity: 0.85 }]}
+      style={({ pressed }) => [
+        styles.taskCard,
+        {
+          backgroundColor: theme.card,
+          borderColor: theme.border,
+          opacity: pressed ? 0.85 : 1,
+        },
+      ]}
       onPress={() => router.push(`/tasks/${task.id}` as any)}
     >
       <View style={styles.taskHeader}>
         <View style={styles.taskTimeContainer}>
-          <Ionicons name="time-outline" size={14} color={COLORS.muted} />
-          <Text style={styles.taskTime}>{formatTime(task.due_date!)}</Text>
+          <Ionicons name="time-outline" size={14} color={theme.icon} />
+          <Text style={[styles.taskTime, { color: theme.textMuted }]}>
+            {formatTime(task.due_date!)}
+          </Text>
         </View>
 
         <View style={styles.taskPriority}>
@@ -337,71 +438,101 @@ const HomeScreen = () => {
               },
             ]}
           />
-          <Text style={styles.priorityText}>
+          <Text style={[styles.priorityText, { color: theme.textSecondary }]}>
             {task.priority.charAt(0).toUpperCase() + task.priority.slice(1)}
           </Text>
         </View>
       </View>
 
-      <Text style={styles.taskTitle} numberOfLines={2}>
+      <Text style={[styles.taskTitle, { color: theme.text }]} numberOfLines={2}>
         {task.title}
       </Text>
 
       {!!task.description && (
-        <Text style={styles.taskDescription} numberOfLines={1}>
+        <Text
+          style={[styles.taskDescription, { color: theme.textMuted }]}
+          numberOfLines={1}
+        >
           {task.description}
         </Text>
       )}
 
       <View style={styles.taskFooter}>
-        <View style={styles.taskCategory}>
-          <Text style={styles.categoryText}>{task.category}</Text>
+        <View
+          style={[styles.taskCategory, { backgroundColor: theme.selected }]}
+        >
+          <Text style={[styles.categoryText, { color: theme.primary }]}>
+            {task.category}
+          </Text>
         </View>
 
         <View style={styles.taskStatus}>
-          <Text style={styles.taskStatusText}>
+          <Text style={[styles.taskStatusText, { color: theme.textMuted }]}>
             {getStatusLabel(task.status)}
           </Text>
-          <Ionicons name="chevron-forward" size={15} color={COLORS.muted} />
+          <Ionicons name="chevron-forward" size={15} color={theme.iconMuted} />
         </View>
       </View>
     </Pressable>
   );
 
   const renderError = () => (
-    <View style={styles.emptyContainer}>
-      <View style={styles.emptyIcon}>
-        <Ionicons name="cloud-offline-outline" size={27} color="#D46D75" />
+    <View
+      style={[
+        styles.emptyContainer,
+        {
+          backgroundColor: theme.card,
+          borderColor: theme.border,
+        },
+      ]}
+    >
+      <View
+        style={[styles.emptyIcon, { backgroundColor: theme.errorBackground }]}
+      >
+        <Ionicons name="cloud-offline-outline" size={27} color={theme.error} />
       </View>
 
-      <Text style={styles.emptyTitle}>Couldn't load tasks</Text>
+      <Text style={[styles.emptyTitle, { color: theme.text }]}>
+        Couldn't load tasks
+      </Text>
 
-      <Text style={styles.emptyDescription}>
+      <Text style={[styles.emptyDescription, { color: theme.textMuted }]}>
         Something went wrong while loading your tasks. Please try again.
       </Text>
 
-      <Pressable style={styles.createButton} onPress={() => refetch()}>
-        <Ionicons name="refresh" size={17} color="#FFFFFF" />
-        <Text style={styles.createButtonText}>Try Again</Text>
+      <Pressable
+        style={[styles.createButton, { backgroundColor: theme.primary }]}
+        onPress={() => refetch()}
+      >
+        <Ionicons name="refresh" size={17} color={theme.textOnPrimary} />
+        <Text style={[styles.createButtonText, { color: theme.textOnPrimary }]}>
+          Try Again
+        </Text>
       </Pressable>
     </View>
   );
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <SafeAreaView
+        style={[styles.safeArea, { backgroundColor: theme.background }]}
+        edges={["top"]}
+      >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          <DashboardSkeleton />
+          <DashboardSkeleton theme={theme} />
         </ScrollView>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: theme.background }]}
+      edges={["top"]}
+    >
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -409,42 +540,55 @@ const HomeScreen = () => {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={COLORS.primary}
-            colors={[COLORS.primary]}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
           />
         }
       >
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.userInfo}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>
+            <View style={[styles.avatar, { backgroundColor: theme.selected }]}>
+              <Text style={[styles.avatarText, { color: theme.headingAccent }]}>
                 {firstName.charAt(0).toUpperCase()}
               </Text>
             </View>
 
             <View>
-              <Text style={styles.greetingSmall}>Good day,</Text>
-              <Text style={styles.userName}>{firstName}</Text>
+              <Text style={[styles.greetingSmall, { color: theme.textMuted }]}>
+                Good day,
+              </Text>
+              <Text style={[styles.userName, { color: theme.text }]}>
+                {firstName}
+              </Text>
             </View>
           </View>
 
           <Pressable
-            style={styles.settingsButton}
+            style={[
+              styles.settingsButton,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+              },
+            ]}
             onPress={() => router.navigate("/(tabs)/profile" as any)}
           >
-            <Ionicons name="settings-outline" size={21} color={COLORS.dark} />
+            <Ionicons name="settings-outline" size={21} color={theme.icon} />
           </Pressable>
         </View>
 
         {/* Hero */}
         <View style={styles.hero}>
-          <Text style={styles.heroTitle}>
-            Start <Text style={styles.heroBold}>today's</Text>
+          <Text style={[styles.heroTitle, { color: theme.headingAccent }]}>
+            Start{" "}
+            <Text style={[styles.heroBold, { color: theme.text }]}>
+              today's
+            </Text>
             {"\n"}tasks.
           </Text>
 
-          <Text style={styles.heroSubtitle}>
+          <Text style={[styles.heroSubtitle, { color: theme.textMuted }]}>
             Small steps today, big progress tomorrow.
           </Text>
         </View>
@@ -458,20 +602,40 @@ const HomeScreen = () => {
                   key={item.title}
                   style={[
                     styles.statCard,
-                    index % 2 === 1 && styles.secondColumnCard,
+                    {
+                      backgroundColor:
+                        index % 2 === 0
+                          ? theme.statCard
+                          : theme.secondaryBackground,
+                      borderColor: theme.border,
+                    },
                   ]}
                 >
                   <View style={styles.statTop}>
-                    <View style={styles.statIcon}>
+                    <View
+                      style={[
+                        styles.statIcon,
+                        { backgroundColor: theme.surface },
+                      ]}
+                    >
                       <Ionicons name={item.icon} size={17} color={item.color} />
                     </View>
 
-                    <Text style={styles.statTitle}>{item.title}</Text>
+                    <Text
+                      style={[styles.statTitle, { color: theme.textSecondary }]}
+                    >
+                      {item.title}
+                    </Text>
                   </View>
 
                   <View style={styles.statBottom}>
-                    <AnimatedCounter value={item.count} />
-                    <Text style={styles.statDescription}>
+                    <AnimatedCounter value={item.count} color={theme.text} />
+                    <Text
+                      style={[
+                        styles.statDescription,
+                        { color: theme.textMuted },
+                      ]}
+                    >
                       {item.description}
                     </Text>
                   </View>
@@ -480,28 +644,58 @@ const HomeScreen = () => {
             </View>
 
             {/* Overall progress */}
-            <View style={styles.progressCard}>
+            <View
+              style={[
+                styles.progressCard,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
               <View style={styles.progressHeader}>
                 <View>
-                  <Text style={styles.progressTitle}>Your progress</Text>
-                  <Text style={styles.progressSubtitle}>
+                  <Text style={[styles.progressTitle, { color: theme.text }]}>
+                    Your progress
+                  </Text>
+                  <Text
+                    style={[
+                      styles.progressSubtitle,
+                      { color: theme.textMuted },
+                    ]}
+                  >
                     Keep moving forward!
                   </Text>
                 </View>
 
-                <Text style={styles.progressPercentage}>
+                <Text
+                  style={[styles.progressPercentage, { color: theme.primary }]}
+                >
                   {completionPercentage}%
                 </Text>
               </View>
 
-              <AnimatedProgressBar progress={completionPercentage} />
+              <AnimatedProgressBar
+                progress={completionPercentage}
+                color={theme.progressFill}
+                trackColor={theme.progressTrack}
+              />
 
               <View style={styles.progressFooter}>
-                <Text style={styles.progressFooterText}>
+                <Text
+                  style={[
+                    styles.progressFooterText,
+                    { color: theme.textMuted },
+                  ]}
+                >
                   {completedTasks} of {totalTasks} tasks completed
                 </Text>
 
-                <Ionicons name="checkmark-circle" size={17} color="#72A88B" />
+                <Ionicons
+                  name="checkmark-circle"
+                  size={17}
+                  color={theme.success}
+                />
               </View>
             </View>
           </>
@@ -510,16 +704,22 @@ const HomeScreen = () => {
         {/* Today's tasks */}
         <View style={styles.sectionHeader}>
           <View>
-            <Text style={styles.sectionTitle}>Today's tasks</Text>
-            <Text style={styles.sectionSubtitle}>Your schedule for today</Text>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>
+              Today's tasks
+            </Text>
+            <Text style={[styles.sectionSubtitle, { color: theme.textMuted }]}>
+              Your schedule for today
+            </Text>
           </View>
 
           <Pressable
             style={styles.viewAllButton}
             onPress={() => router.navigate("/(tabs)/task" as any)}
           >
-            <Text style={styles.viewAllText}>View All</Text>
-            <Ionicons name="arrow-forward" size={15} color={COLORS.primary} />
+            <Text style={[styles.viewAllText, { color: theme.primary }]}>
+              View All
+            </Text>
+            <Ionicons name="arrow-forward" size={15} color={theme.primary} />
           </Pressable>
         </View>
 
@@ -532,28 +732,47 @@ const HomeScreen = () => {
           </View>
         ) : (
           /* Empty state */
-          <View style={styles.emptyContainer}>
-            <View style={styles.emptyIcon}>
+          <View
+            style={[
+              styles.emptyContainer,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.border,
+              },
+            ]}
+          >
+            <View
+              style={[styles.emptyIcon, { backgroundColor: theme.selected }]}
+            >
               <Ionicons
                 name="checkmark-done-outline"
                 size={27}
-                color={COLORS.primary}
+                color={theme.primary}
               />
             </View>
 
-            <Text style={styles.emptyTitle}>You're all caught up!</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              You're all caught up!
+            </Text>
 
-            <Text style={styles.emptyDescription}>
+            <Text style={[styles.emptyDescription, { color: theme.textMuted }]}>
               No tasks scheduled for today. Enjoy your free time or create a new
               task.
             </Text>
 
             <Pressable
-              style={styles.createButton}
+              style={[styles.createButton, { backgroundColor: theme.primary }]}
               onPress={() => router.push("/tasks/add")}
             >
-              <Ionicons name="add" size={18} color="#FFFFFF" />
-              <Text style={styles.createButtonText}>Create Task</Text>
+              <Ionicons name="add" size={18} color={theme.textOnPrimary} />
+              <Text
+                style={[
+                  styles.createButtonText,
+                  { color: theme.textOnPrimary },
+                ]}
+              >
+                Create Task
+              </Text>
             </Pressable>
           </View>
         )}
@@ -569,7 +788,6 @@ export default HomeScreen;
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "white",
   },
 
   scrollContent: {
@@ -579,7 +797,6 @@ const styles = StyleSheet.create({
   },
 
   // Header
-
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -597,7 +814,6 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 22,
-    backgroundColor: "#E4C9B9",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -605,34 +821,28 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 19,
     fontWeight: "700",
-    color: "#76564A",
   },
 
   greetingSmall: {
     fontSize: 11,
-    color: COLORS.muted,
     marginBottom: 2,
   },
 
   userName: {
     fontSize: 16,
     fontWeight: "700",
-    color: COLORS.dark,
   },
 
   settingsButton: {
     width: 42,
     height: 42,
     borderRadius: 22,
-    backgroundColor: COLORS.white,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "#EEEEF4",
   },
 
   // Hero
-
   hero: {
     marginBottom: 21,
   },
@@ -641,23 +851,19 @@ const styles = StyleSheet.create({
     fontSize: 34,
     fontWeight: "400",
     lineHeight: 42,
-    color: "#666AAB",
     letterSpacing: -1,
   },
 
   heroBold: {
     fontWeight: "800",
-    color: COLORS.dark,
   },
 
   heroSubtitle: {
     fontSize: 12,
-    color: COLORS.muted,
     marginTop: 8,
   },
 
   // Statistics
-
   statsGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -669,14 +875,10 @@ const styles = StyleSheet.create({
   statCard: {
     width: "48%",
     minHeight: 119,
-    backgroundColor: COLORS.lavender,
     borderRadius: 19,
     padding: 13,
     justifyContent: "space-between",
-  },
-
-  secondColumnCard: {
-    backgroundColor: "#E9E8F8",
+    borderWidth: 1,
   },
 
   statTop: {
@@ -689,7 +891,6 @@ const styles = StyleSheet.create({
     width: 29,
     height: 29,
     borderRadius: 10,
-    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -697,7 +898,6 @@ const styles = StyleSheet.create({
   statTitle: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#4E506C",
     flexShrink: 1,
   },
 
@@ -711,24 +911,19 @@ const styles = StyleSheet.create({
   statCount: {
     fontSize: 27,
     fontWeight: "500",
-    color: COLORS.dark,
     letterSpacing: -1,
   },
 
   statDescription: {
     fontSize: 9,
-    color: "#77778E",
   },
 
   // Progress
-
   progressCard: {
-    backgroundColor: COLORS.white,
     borderRadius: 19,
     padding: 17,
     marginBottom: 28,
     borderWidth: 1,
-    borderColor: "#EFEEF4",
   },
 
   progressHeader: {
@@ -741,25 +936,21 @@ const styles = StyleSheet.create({
   progressTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: COLORS.dark,
   },
 
   progressSubtitle: {
     fontSize: 11,
-    color: COLORS.muted,
     marginTop: 4,
   },
 
   progressPercentage: {
     fontSize: 22,
     fontWeight: "800",
-    color: COLORS.primary,
   },
 
   progressTrack: {
     height: 9,
     borderRadius: 10,
-    backgroundColor: "#ECEBF5",
     overflow: "hidden",
   },
 
@@ -777,11 +968,9 @@ const styles = StyleSheet.create({
 
   progressFooterText: {
     fontSize: 10,
-    color: COLORS.muted,
   },
 
   // Section
-
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -792,12 +981,10 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: "700",
-    color: COLORS.dark,
   },
 
   sectionSubtitle: {
     fontSize: 11,
-    color: COLORS.muted,
     marginTop: 4,
   },
 
@@ -810,21 +997,17 @@ const styles = StyleSheet.create({
   viewAllText: {
     fontSize: 12,
     fontWeight: "600",
-    color: COLORS.primary,
   },
 
   // Task cards
-
   taskList: {
     gap: 12,
   },
 
   taskCard: {
-    backgroundColor: COLORS.white,
     borderRadius: 19,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#EFEEF4",
   },
 
   taskHeader: {
@@ -842,7 +1025,6 @@ const styles = StyleSheet.create({
 
   taskTime: {
     fontSize: 11,
-    color: COLORS.muted,
     fontWeight: "500",
   },
 
@@ -860,19 +1042,16 @@ const styles = StyleSheet.create({
 
   priorityText: {
     fontSize: 10,
-    color: COLORS.muted,
     fontWeight: "600",
   },
 
   taskTitle: {
     fontSize: 17,
     fontWeight: "700",
-    color: COLORS.dark,
   },
 
   taskDescription: {
     fontSize: 11,
-    color: COLORS.muted,
     marginTop: 5,
   },
 
@@ -884,7 +1063,6 @@ const styles = StyleSheet.create({
   },
 
   taskCategory: {
-    backgroundColor: "#F0EFF9",
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 12,
@@ -892,7 +1070,6 @@ const styles = StyleSheet.create({
 
   categoryText: {
     fontSize: 10,
-    color: COLORS.primary,
     fontWeight: "600",
     textTransform: "capitalize",
   },
@@ -905,25 +1082,20 @@ const styles = StyleSheet.create({
 
   taskStatusText: {
     fontSize: 10,
-    color: COLORS.muted,
   },
 
   // Empty and error states
-
   emptyContainer: {
-    backgroundColor: COLORS.white,
     borderRadius: 19,
     padding: 25,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#EFEEF4",
   },
 
   emptyIcon: {
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: "#EFEEFA",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
@@ -932,13 +1104,11 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: COLORS.dark,
     marginBottom: 6,
   },
 
   emptyDescription: {
     fontSize: 11,
-    color: COLORS.muted,
     textAlign: "center",
     lineHeight: 18,
   },
@@ -947,7 +1117,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: COLORS.primary,
     paddingHorizontal: 15,
     paddingVertical: 10,
     borderRadius: 12,
@@ -955,13 +1124,11 @@ const styles = StyleSheet.create({
   },
 
   createButtonText: {
-    color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "600",
   },
 
   // Skeletons
-
   skeletonHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -973,7 +1140,6 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 22,
-    backgroundColor: "#E4E3ED",
   },
 
   skeletonHero: {
@@ -984,25 +1150,21 @@ const styles = StyleSheet.create({
   skeletonLine: {
     height: 11,
     borderRadius: 6,
-    backgroundColor: "#E4E3ED",
   },
 
   skeletonCard: {
     width: "48%",
     height: 119,
     borderRadius: 19,
-    backgroundColor: "#E8E7F2",
     padding: 13,
     justifyContent: "space-between",
   },
 
   skeletonTask: {
-    backgroundColor: COLORS.white,
     borderRadius: 19,
     padding: 17,
     gap: 13,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: "#EFEEF4",
   },
 });

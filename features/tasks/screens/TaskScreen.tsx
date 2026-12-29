@@ -14,6 +14,8 @@ import {
   View,
 } from "react-native";
 
+import type { ThemeColors } from "../../../constant/themes";
+import { useTheme } from "../../../context/ThemeContext";
 import useCurrentUserId from "../../../hooks/useCurrentUserId";
 import TaskCard from "../components/TaskCard";
 import useTasks from "../hooks/useTasks";
@@ -31,12 +33,6 @@ type Filters = {
   category: Task["category"] | "all";
   dueDate: DueDateFilter;
 };
-
-const KANBAN_COLUMNS = [
-  { status: "todo", label: "To Do", color: "#E9A23B" },
-  { status: "in_progress", label: "In Progress", color: "#7779C8" },
-  { status: "completed", label: "Completed", color: "#42A982" },
-] as const;
 
 const PRIORITY_ORDER: Record<TaskPriority, number> = {
   critical: 4,
@@ -65,6 +61,14 @@ const getToday = () => {
 };
 
 const TaskScreen = () => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  const KANBAN_COLUMNS = [
+    { status: "todo", label: "To Do", color: theme.warning },
+    { status: "in_progress", label: "In Progress", color: theme.primary },
+    { status: "completed", label: "Completed", color: theme.success },
+  ] as const;
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [sortBy, setSortBy] = useState<SortOption>("newest");
@@ -229,7 +233,7 @@ const TaskScreen = () => {
   if (!currentUserId || isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#6269C5" />
+        <ActivityIndicator size="large" color={theme.primary} />
       </View>
     );
   }
@@ -260,7 +264,7 @@ const TaskScreen = () => {
           style={styles.filterButton}
           onPress={() => setFilterModalVisible(true)}
         >
-          <Ionicons name="options-outline" size={20} color="#6269C5" />
+          <Ionicons name="options-outline" size={20} color={theme.primary} />
           <Text style={styles.filterButtonText}>Filter</Text>
 
           {activeFilterCount > 0 && (
@@ -273,12 +277,12 @@ const TaskScreen = () => {
 
       {/* Search */}
       <View style={styles.searchContainer}>
-        <Ionicons name="search-outline" size={20} color="#9998A8" />
+        <Ionicons name="search-outline" size={20} color={theme.textMuted} />
 
         <TextInput
           style={styles.searchInput}
           placeholder="Search tasks by title or description..."
-          placeholderTextColor="#9998A8"
+          placeholderTextColor={theme.textMuted}
           value={searchQuery}
           onChangeText={setSearchQuery}
           autoCapitalize="none"
@@ -288,7 +292,7 @@ const TaskScreen = () => {
 
         {searchQuery.length > 0 && (
           <Pressable onPress={() => setSearchQuery("")} hitSlop={10}>
-            <Ionicons name="close-circle" size={19} color="#9998A8" />
+            <Ionicons name="close-circle" size={19} color={theme.textMuted} />
           </Pressable>
         )}
       </View>
@@ -305,7 +309,9 @@ const TaskScreen = () => {
           <Ionicons
             name="list-outline"
             size={18}
-            color={viewMode === "list" ? "#FFFFFF" : "#777777"}
+            color={
+              viewMode === "list" ? theme.textOnPrimary : theme.textSecondary
+            }
           />
           <Text
             style={[
@@ -327,7 +333,9 @@ const TaskScreen = () => {
           <Ionicons
             name="grid-outline"
             size={18}
-            color={viewMode === "kanban" ? "#FFFFFF" : "#777777"}
+            color={
+              viewMode === "kanban" ? theme.textOnPrimary : theme.textSecondary
+            }
           />
           <Text
             style={[
@@ -396,7 +404,7 @@ const TaskScreen = () => {
                       : "ellipse-outline"
                   }
                   size={23}
-                  color={item.status === "completed" ? "#42A982" : "#B5B5C2"}
+                  color={item.status === "completed" ? theme.success : theme.textMuted}
                 />
               </View> */}
 
@@ -405,7 +413,11 @@ const TaskScreen = () => {
           )}
           ListEmptyComponent={
             <View style={styles.emptyState}>
-              <Ionicons name="clipboard-outline" size={38} color="#AAA9B8" />
+              <Ionicons
+                name="clipboard-outline"
+                size={38}
+                color={theme.textMuted}
+              />
               <Text style={styles.emptyTitle}>No tasks found</Text>
               <Text style={styles.emptySubtitle}>
                 {debouncedSearch
@@ -492,12 +504,13 @@ const TaskScreen = () => {
                 onPress={() => setFilterModalVisible(false)}
                 style={styles.closeButton}
               >
-                <Ionicons name="close" size={22} color="#555555" />
+                <Ionicons name="close" size={22} color={theme.icon} />
               </Pressable>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
               <FilterGroup
+                styles={styles}
                 title="Status"
                 options={[
                   { label: "All", value: "all" },
@@ -512,6 +525,7 @@ const TaskScreen = () => {
               />
 
               <FilterGroup
+                styles={styles}
                 title="Priority"
                 options={[
                   { label: "All", value: "all" },
@@ -527,6 +541,7 @@ const TaskScreen = () => {
               />
 
               <FilterGroup
+                styles={styles}
                 title="Category"
                 options={[
                   { label: "All", value: "all" },
@@ -541,6 +556,7 @@ const TaskScreen = () => {
               />
 
               <FilterGroup
+                styles={styles}
                 title="Due date"
                 options={[
                   { label: "All", value: "all" },
@@ -581,6 +597,7 @@ const TaskScreen = () => {
 };
 
 type FilterGroupProps = {
+  styles: ReturnType<typeof createStyles>;
   title: string;
   options: { label: string; value: string }[];
   selected: string;
@@ -588,6 +605,7 @@ type FilterGroupProps = {
 };
 
 const FilterGroup = ({
+  styles,
   title,
   options,
   selected,
@@ -622,404 +640,405 @@ const FilterGroup = ({
 
 export default TaskScreen;
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingTop: 50,
-    paddingHorizontal: 16,
-    backgroundColor: "#F5F4FA",
-  },
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      paddingTop: 50,
+      paddingHorizontal: 16,
+      backgroundColor: theme.background,
+    },
 
-  center: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
+    center: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+    },
 
-  headingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 20,
-  },
+    headingRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 20,
+    },
 
-  heading: {
-    fontSize: 27,
-    fontWeight: "700",
-    color: "#25243A",
-  },
+    heading: {
+      fontSize: 27,
+      fontWeight: "700",
+      color: theme.text,
+    },
 
-  subtitle: {
-    color: "#898898",
-    fontSize: 13,
-    marginTop: 4,
-  },
+    subtitle: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      marginTop: 4,
+    },
 
-  searchContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8E6F0",
-    borderRadius: 13,
-    paddingHorizontal: 13,
-    height: 48,
-    marginBottom: 17,
-  },
+    searchContainer: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 13,
+      paddingHorizontal: 13,
+      height: 48,
+      marginBottom: 17,
+    },
 
-  searchInput: {
-    flex: 1,
-    height: "100%",
-    color: "#25243A",
-    fontSize: 13,
-  },
+    searchInput: {
+      flex: 1,
+      height: "100%",
+      color: theme.text,
+      fontSize: 13,
+    },
 
-  filterButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8E6F0",
-  },
+    filterButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
 
-  filterButtonText: {
-    color: "#6269C5",
-    fontWeight: "600",
-    fontSize: 13,
-  },
+    filterButtonText: {
+      color: theme.primary,
+      fontWeight: "600",
+      fontSize: 13,
+    },
 
-  filterCount: {
-    width: 19,
-    height: 19,
-    borderRadius: 10,
-    backgroundColor: "#6269C5",
-    alignItems: "center",
-    justifyContent: "center",
-  },
+    filterCount: {
+      width: 19,
+      height: 19,
+      borderRadius: 10,
+      backgroundColor: theme.primary,
+      alignItems: "center",
+      justifyContent: "center",
+    },
 
-  filterCountText: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "700",
-  },
+    filterCountText: {
+      color: theme.textOnPrimary,
+      fontSize: 10,
+      fontWeight: "700",
+    },
 
-  switchContainer: {
-    flexDirection: "row",
-    backgroundColor: "#E9E8F0",
-    borderRadius: 13,
-    padding: 4,
-    marginBottom: 17,
-  },
+    switchContainer: {
+      flexDirection: "row",
+      backgroundColor: theme.surface,
+      borderRadius: 13,
+      padding: 4,
+      marginBottom: 17,
+    },
 
-  switchButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
+    switchButton: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      paddingVertical: 11,
+      borderRadius: 10,
+    },
 
-  activeSwitchButton: {
-    backgroundColor: "#6269C5",
-  },
+    activeSwitchButton: {
+      backgroundColor: theme.primary,
+    },
 
-  switchText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#777777",
-  },
+    switchText: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: theme.textSecondary,
+    },
 
-  activeSwitchText: {
-    color: "#FFFFFF",
-  },
+    activeSwitchText: {
+      color: theme.textOnPrimary,
+    },
 
-  sortRow: {
-    marginBottom: 15,
-  },
+    sortRow: {
+      marginBottom: 15,
+    },
 
-  sortLabel: {
-    color: "#777687",
-    fontSize: 12,
-    fontWeight: "600",
-    marginBottom: 9,
-  },
+    sortLabel: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: "600",
+      marginBottom: 9,
+    },
 
-  sortOptions: {
-    gap: 8,
-  },
+    sortOptions: {
+      gap: 8,
+    },
 
-  sortChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8E6F0",
-  },
+    sortChip: {
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 20,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
 
-  activeSortChip: {
-    backgroundColor: "#E9E9FA",
-    borderColor: "#6269C5",
-  },
+    activeSortChip: {
+      backgroundColor: theme.surface,
+      borderColor: theme.primary,
+    },
 
-  sortChipText: {
-    color: "#777687",
-    fontSize: 12,
-    fontWeight: "500",
-  },
+    sortChipText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: "500",
+    },
 
-  activeSortChipText: {
-    color: "#6269C5",
-    fontWeight: "700",
-  },
+    activeSortChipText: {
+      color: theme.primary,
+      fontWeight: "700",
+    },
 
-  list: {
-    flexGrow: 1,
-    paddingBottom: 25,
-  },
+    list: {
+      flexGrow: 1,
+      paddingBottom: 25,
+    },
 
-  listTaskRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 12,
-  },
+    listTaskRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      marginBottom: 12,
+    },
 
-  completionIndicator: {
-    paddingLeft: 2,
-  },
+    completionIndicator: {
+      paddingLeft: 2,
+    },
 
-  taskCardWrapper: {
-    flex: 1,
-  },
+    taskCardWrapper: {
+      flex: 1,
+    },
 
-  kanbanContainer: {
-    gap: 12,
-    paddingBottom: 20,
-  },
+    kanbanContainer: {
+      gap: 12,
+      paddingBottom: 20,
+    },
 
-  kanbanColumn: {
-    width: 285,
-    backgroundColor: "#ECEBF3",
-    borderRadius: 18,
-    padding: 12,
-  },
+    kanbanColumn: {
+      width: 285,
+      backgroundColor: theme.surface,
+      borderRadius: 18,
+      padding: 12,
+    },
 
-  columnHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 15,
-    paddingHorizontal: 3,
-  },
+    columnHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 15,
+      paddingHorizontal: 3,
+    },
 
-  columnTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
+    columnTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
 
-  columnDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
+    columnDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+    },
 
-  columnTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#343344",
-  },
+    columnTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: theme.text,
+    },
 
-  countBadge: {
-    minWidth: 25,
-    height: 25,
-    borderRadius: 13,
-    backgroundColor: "#FFFFFF",
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 7,
-  },
+    countBadge: {
+      minWidth: 25,
+      height: 25,
+      borderRadius: 13,
+      backgroundColor: theme.card,
+      justifyContent: "center",
+      alignItems: "center",
+      paddingHorizontal: 7,
+    },
 
-  countText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#62616F",
-  },
+    countText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: theme.textSecondary,
+    },
 
-  columnTaskList: {
-    flexGrow: 1,
-    paddingBottom: 12,
-  },
+    columnTaskList: {
+      flexGrow: 1,
+      paddingBottom: 12,
+    },
 
-  kanbanTaskCard: {
-    marginBottom: 11,
-  },
+    kanbanTaskCard: {
+      marginBottom: 11,
+    },
 
-  emptyColumn: {
-    paddingVertical: 25,
-    alignItems: "center",
-  },
+    emptyColumn: {
+      paddingVertical: 25,
+      alignItems: "center",
+    },
 
-  emptyColumnText: {
-    color: "#9998A8",
-    fontSize: 13,
-  },
+    emptyColumnText: {
+      color: theme.textMuted,
+      fontSize: 13,
+    },
 
-  emptyState: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 65,
-  },
+    emptyState: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 65,
+    },
 
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#444354",
-    marginTop: 12,
-  },
+    emptyTitle: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: theme.text,
+      marginTop: 12,
+    },
 
-  emptySubtitle: {
-    color: "#9998A8",
-    fontSize: 13,
-    marginTop: 5,
-  },
+    emptySubtitle: {
+      color: theme.textMuted,
+      fontSize: 13,
+      marginTop: 5,
+    },
 
-  errorText: {
-    color: "#444444",
-  },
+    errorText: {
+      color: theme.text,
+    },
 
-  retryText: {
-    color: "#6269C5",
-    marginTop: 12,
-    fontWeight: "600",
-  },
+    retryText: {
+      color: theme.primary,
+      marginTop: 12,
+      fontWeight: "600",
+    },
 
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(25, 24, 40, 0.4)",
-  },
+    modalOverlay: {
+      flex: 1,
+      justifyContent: "flex-end",
+      backgroundColor: theme.overlay,
+    },
 
-  modalContent: {
-    maxHeight: "85%",
-    backgroundColor: "#F8F7FC",
-    borderTopLeftRadius: 25,
-    borderTopRightRadius: 25,
-    paddingHorizontal: 20,
-    paddingTop: 23,
-    paddingBottom: 25,
-  },
+    modalContent: {
+      maxHeight: "85%",
+      backgroundColor: theme.modalBackground,
+      borderTopLeftRadius: 25,
+      borderTopRightRadius: 25,
+      paddingHorizontal: 20,
+      paddingTop: 23,
+      paddingBottom: 25,
+    },
 
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 20,
-  },
+    modalHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 20,
+    },
 
-  modalTitle: {
-    fontSize: 21,
-    fontWeight: "700",
-    color: "#29283B",
-  },
+    modalTitle: {
+      fontSize: 21,
+      fontWeight: "700",
+      color: theme.text,
+    },
 
-  modalSubtitle: {
-    color: "#9291A0",
-    fontSize: 12,
-    marginTop: 4,
-  },
+    modalSubtitle: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      marginTop: 4,
+    },
 
-  closeButton: {
-    width: 35,
-    height: 35,
-    borderRadius: 18,
-    backgroundColor: "#ECEBF3",
-    justifyContent: "center",
-    alignItems: "center",
-  },
+    closeButton: {
+      width: 35,
+      height: 35,
+      borderRadius: 18,
+      backgroundColor: theme.surface,
+      justifyContent: "center",
+      alignItems: "center",
+    },
 
-  filterGroup: {
-    marginBottom: 23,
-  },
+    filterGroup: {
+      marginBottom: 23,
+    },
 
-  filterGroupTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#373648",
-    marginBottom: 11,
-  },
+    filterGroupTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: theme.text,
+      marginBottom: 11,
+    },
 
-  filterOptions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
+    filterOptions: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
 
-  filterOption: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E8E6EF",
-  },
+    filterOption: {
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 20,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
 
-  selectedFilterOption: {
-    backgroundColor: "#6269C5",
-    borderColor: "#6269C5",
-  },
+    selectedFilterOption: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary,
+    },
 
-  filterOptionText: {
-    color: "#777687",
-    fontSize: 12,
-    fontWeight: "500",
-  },
+    filterOptionText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: "500",
+    },
 
-  selectedFilterOptionText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
+    selectedFilterOptionText: {
+      color: theme.textOnPrimary,
+      fontWeight: "700",
+    },
 
-  modalFooter: {
-    flexDirection: "row",
-    gap: 10,
-    paddingTop: 15,
-  },
+    modalFooter: {
+      flexDirection: "row",
+      gap: 10,
+      paddingTop: 15,
+    },
 
-  resetButton: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#ECEBF3",
-    borderRadius: 12,
-    paddingVertical: 14,
-  },
+    resetButton: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      paddingVertical: 14,
+    },
 
-  resetButtonText: {
-    color: "#62616F",
-    fontWeight: "700",
-  },
+    resetButtonText: {
+      color: theme.textSecondary,
+      fontWeight: "700",
+    },
 
-  applyButton: {
-    flex: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#6269C5",
-    borderRadius: 12,
-    paddingVertical: 14,
-  },
+    applyButton: {
+      flex: 2,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.primary,
+      borderRadius: 12,
+      paddingVertical: 14,
+    },
 
-  applyButtonText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
-});
+    applyButtonText: {
+      color: theme.textOnPrimary,
+      fontWeight: "700",
+    },
+  });

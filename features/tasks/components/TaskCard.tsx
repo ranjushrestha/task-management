@@ -1,6 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { ThemeColors } from "../../../constant/themes";
+import { useTheme } from "../../../context/ThemeContext";
+
 type Assignee = {
   id: string;
   name: string;
@@ -31,6 +34,10 @@ const TaskCard = ({
   assignees = [],
   onPress,
 }: TaskCardProps) => {
+  const { theme } = useTheme();
+
+  const styles = createStyles(theme);
+
   const formatTime = (date?: string | null) => {
     if (!date) return null;
 
@@ -77,10 +84,13 @@ const TaskCard = ({
   };
 
   const priorityColors: Record<string, { bg: string; text: string }> = {
-    low: { bg: "#E7F4EC", text: "#39845A" },
-    medium: { bg: "#FFF3D9", text: "#AD7B21" },
-    high: { bg: "#FCE8E6", text: "#C75A50" },
-    critical: { bg: "#F8DDE0", text: "#A83245" },
+    low: { bg: theme.priorityLowBg, text: theme.priorityLow },
+    medium: { bg: theme.priorityMediumBg, text: theme.priorityMedium },
+    high: { bg: theme.priorityHighBg, text: theme.priorityHigh },
+    critical: {
+      bg: theme.priorityCriticalBg,
+      text: theme.priorityCritical,
+    },
   };
 
   const statusLabels: Record<string, string> = {
@@ -101,7 +111,7 @@ const TaskCard = ({
         <View
           style={[styles.priorityBadge, { backgroundColor: priorityStyle.bg }]}
         >
-          <Text style={[styles.priorityText, { color: priorityStyle.text }]}>
+          <Text style={[styles.priorityText, { color: theme.text }]}>
             {priority.charAt(0).toUpperCase() + priority.slice(1)}
           </Text>
         </View>
@@ -163,7 +173,12 @@ const TaskCard = ({
       {/* Bottom row */}
       <View style={styles.bottomRow}>
         <View style={styles.dueInfo}>
-          <Ionicons name="calendar-outline" size={14} color="#777687" />
+          <Ionicons
+            name="calendar-outline"
+            size={14}
+            color={theme.textSecondary}
+          />
+
           <Text style={styles.dateText}>{formatDay(due_date)}</Text>
 
           {formatTime(due_date) && (
@@ -172,7 +187,8 @@ const TaskCard = ({
         </View>
 
         <View style={styles.durationBadge}>
-          <Ionicons name="time-outline" size={13} color="#777687" />
+          <Ionicons name="time-outline" size={13} color={theme.textSecondary} />
+
           <Text style={styles.durationText}>
             {formatDuration(estimated_hours)}
           </Text>
@@ -184,173 +200,174 @@ const TaskCard = ({
 
 export default TaskCard;
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: "#EEEDF3",
-    minHeight: 175,
-    justifyContent: "space-between",
-  },
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: theme.surface,
+      borderRadius: 20,
+      padding: 15,
+      borderWidth: 1,
+      borderColor: theme.border,
+      minHeight: 175,
+      justifyContent: "space-between",
+    },
 
-  pressedCard: {
-    opacity: 0.85,
-  },
+    pressedCard: {
+      opacity: 0.85,
+    },
 
-  topRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
+    topRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
 
-  priorityBadge: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
+    priorityBadge: {
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 20,
+    },
 
-  priorityText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
+    priorityText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
 
-  avatars: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
+    avatars: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
 
-  avatar: {
-    width: 29,
-    height: 29,
-    borderRadius: 15,
-    backgroundColor: "#D9D9D9",
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-    marginLeft: -8,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
+    avatar: {
+      width: 29,
+      height: 29,
+      borderRadius: 15,
+      backgroundColor: theme.secondaryBackground,
+      borderWidth: 2,
+      borderColor: theme.surface,
+      marginLeft: -8,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
 
-  avatarImage: {
-    width: "100%",
-    height: "100%",
-  },
+    avatarImage: {
+      width: "100%",
+      height: "100%",
+    },
 
-  avatarInitial: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#555555",
-  },
+    avatarInitial: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: theme.text,
+    },
 
-  moreAvatar: {
-    width: 29,
-    height: 29,
-    borderRadius: 15,
-    backgroundColor: "#6269C5",
-    alignItems: "center",
-    justifyContent: "center",
-    marginLeft: -8,
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-  },
+    moreAvatar: {
+      width: 29,
+      height: 29,
+      borderRadius: 15,
+      backgroundColor: theme.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      marginLeft: -8,
+      borderWidth: 2,
+      borderColor: theme.surface,
+    },
 
-  moreText: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: "#FFFFFF",
-  },
+    moreText: {
+      fontSize: 10,
+      fontWeight: "600",
+      color: "#FFFFFF",
+    },
 
-  info: {
-    marginTop: 13,
-  },
+    info: {
+      marginTop: 13,
+    },
 
-  title: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#29283B",
-  },
+    title: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: theme.text,
+    },
 
-  description: {
-    fontSize: 12,
-    color: "#898898",
-    marginTop: 5,
-    lineHeight: 18,
-  },
+    description: {
+      fontSize: 12,
+      color: theme.textSecondary,
+      marginTop: 5,
+      lineHeight: 18,
+    },
 
-  labelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginTop: 12,
-  },
+    labelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      marginTop: 12,
+    },
 
-  categoryBadge: {
-    backgroundColor: "#EFEEF8",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 15,
-  },
+    categoryBadge: {
+      backgroundColor: theme.secondaryBackground,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 15,
+    },
 
-  categoryText: {
-    color: "#6269A8",
-    fontSize: 10,
-    fontWeight: "600",
-  },
+    categoryText: {
+      color: theme.primary,
+      fontSize: 10,
+      fontWeight: "600",
+    },
 
-  statusBadge: {
-    backgroundColor: "#F1F1F4",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 15,
-  },
+    statusBadge: {
+      backgroundColor: theme.secondaryBackground,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 15,
+    },
 
-  statusText: {
-    color: "#777687",
-    fontSize: 10,
-    fontWeight: "600",
-  },
+    statusText: {
+      color: theme.textSecondary,
+      fontSize: 10,
+      fontWeight: "600",
+    },
 
-  bottomRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 15,
-  },
+    bottomRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 15,
+    },
 
-  dueInfo: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    flexShrink: 1,
-  },
+    dueInfo: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      flexShrink: 1,
+    },
 
-  dateText: {
-    color: "#555464",
-    fontSize: 11,
-    fontWeight: "600",
-  },
+    dateText: {
+      color: theme.text,
+      fontSize: 11,
+      fontWeight: "600",
+    },
 
-  timeText: {
-    color: "#9998A5",
-    fontSize: 10,
-  },
+    timeText: {
+      color: theme.textMuted,
+      fontSize: 10,
+    },
 
-  durationBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#F3F2F7",
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    borderRadius: 15,
-  },
+    durationBadge: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: theme.secondaryBackground,
+      paddingHorizontal: 9,
+      paddingVertical: 7,
+      borderRadius: 15,
+    },
 
-  durationText: {
-    color: "#777687",
-    fontSize: 10,
-    fontWeight: "600",
-  },
-});
+    durationText: {
+      color: theme.textSecondary,
+      fontSize: 10,
+      fontWeight: "600",
+    },
+  });

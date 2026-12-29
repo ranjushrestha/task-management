@@ -3,6 +3,9 @@ import { router } from "expo-router";
 import { Dimensions, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ThemeColors } from "../constant/themes";
+import { useTheme } from "../context/ThemeContext";
+
 const { width } = Dimensions.get("window");
 
 const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
@@ -21,6 +24,9 @@ const labels: Record<string, string> = {
 
 const CustomTabBar = ({ state }: any) => {
   const insets = useSafeAreaInsets();
+  const { theme } = useTheme();
+
+  const styles = createStyles(theme);
 
   const renderTab = (route: any, index: number) => {
     const focused = state.index === index;
@@ -41,7 +47,7 @@ const CustomTabBar = ({ state }: any) => {
         <Ionicons
           name={icons[route.name]}
           size={22}
-          color={focused ? "#5B63B7" : "#999"}
+          color={focused ? theme.tabActive : theme.tabInactive}
         />
 
         <Text style={[styles.label, focused && styles.activeLabel]}>
@@ -54,7 +60,7 @@ const CustomTabBar = ({ state }: any) => {
   return (
     <View style={{ backgroundColor: "transparent" }}>
       <View style={styles.container}>
-        {/* White circular cutout */}
+        {/* Circular cutout */}
         <View style={styles.curve} />
 
         {/* Tabs */}
@@ -73,79 +79,86 @@ const CustomTabBar = ({ state }: any) => {
           style={styles.addButton}
           onPress={() => router.push("/tasks/add")}
         >
-          <Ionicons name="add" size={30} color="#fff" />
+          <Ionicons name="add" size={30} color={theme.textOnPrimary} />
         </Pressable>
       </View>
 
-      <View style={{ height: insets.bottom, backgroundColor: "#fff" }} />
+      {/* Bottom safe area */}
+      <View
+        style={{
+          height: insets.bottom,
+          backgroundColor: theme.tabBar,
+        }}
+      />
     </View>
   );
 };
 
 export default CustomTabBar;
 
-const styles = StyleSheet.create({
-  container: {
-    height: 70,
-    backgroundColor: "#fff",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    elevation: 10,
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: -3 },
-  },
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      height: 70,
+      backgroundColor: theme.tabBar,
+      // borderTopLeftRadius: 20,
+      // borderTopRightRadius: 20,
+      elevation: 10,
+      shadowColor: theme.shadow,
+      shadowOpacity: 0.08,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: -3 },
+    },
 
-  curve: {
-    position: "absolute",
-    width: 85,
-    height: 85,
-    borderRadius: 43,
-    backgroundColor: "#fff",
-    top: -35,
-    left: width / 2 - 42.5,
-  },
+    curve: {
+      position: "absolute",
+      width: 85,
+      height: 85,
+      borderRadius: 43,
+      backgroundColor: theme.tabBar,
+      top: -35,
+      left: width / 2 - 42.5,
+    },
 
-  tabBar: {
-    height: 70,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 8,
-  },
+    tabBar: {
+      height: 70,
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 8,
+    },
 
-  tab: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-  },
+    tab: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 4,
+    },
 
-  centerSpace: {
-    flex: 1,
-  },
+    centerSpace: {
+      flex: 1,
+    },
 
-  label: {
-    fontSize: 10,
-    color: "#999",
-  },
+    label: {
+      fontSize: 10,
+      color: theme.tabInactive,
+    },
 
-  activeLabel: {
-    color: "#5B63B7",
-    fontWeight: "600",
-  },
+    activeLabel: {
+      color: theme.tabActive,
+      fontWeight: "600",
+    },
 
-  addButton: {
-    position: "absolute",
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: "#5B63B7",
-    alignItems: "center",
-    justifyContent: "center",
-    top: -27,
-    left: width / 2 - 27,
-    elevation: 8,
-    zIndex: 10,
-  },
-});
+    addButton: {
+      position: "absolute",
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      backgroundColor: theme.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      top: -27,
+      left: width / 2 - 27,
+      elevation: 8,
+      zIndex: 10,
+    },
+  });

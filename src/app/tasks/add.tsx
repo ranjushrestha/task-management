@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
+import { useTheme } from "../../../context/ThemeContext";
 import TaskForm, {
   TaskFormData,
 } from "../../../features/tasks/components/TaskForm";
@@ -10,7 +11,7 @@ import useCurrentUserId from "../../../hooks/useCurrentUserId";
 const Add = () => {
   const currentUserId = useCurrentUserId();
   const addTask = useTaskForm(currentUserId);
-
+  const { theme } = useTheme();
   if (!currentUserId) {
     return (
       <View style={styles.loading}>
@@ -33,7 +34,7 @@ const Add = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.bgc }]}>
       <TaskForm onSave={handleSave} />
     </View>
   );
@@ -43,8 +44,8 @@ export default Add;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: 80,
-    paddingHorizontal: 16,
+    paddingTop: 40,
+    paddingHorizontal: 8,
   },
   loading: {
     flex: 1,
