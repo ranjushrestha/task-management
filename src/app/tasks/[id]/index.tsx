@@ -13,6 +13,8 @@ import {
   View,
 } from "react-native";
 
+import type { ThemeColors } from "../../../../constant/themes";
+import { useTheme } from "../../../../context/ThemeContext";
 import useTaskDelete from "../../../../features/tasks/hooks/useTaskDelete";
 import useTaskDetails from "../../../../features/tasks/hooks/useTaskDetail";
 import type { TaskStatus } from "../../../../features/tasks/types/task.types";
@@ -47,9 +49,7 @@ interface ActivityDescription {
 const parseActivityDescription = (
   value: string | null | undefined,
 ): ActivityDescription => {
-  if (!value) {
-    return {};
-  }
+  if (!value) return {};
 
   try {
     const parsed: unknown = JSON.parse(value);
@@ -64,15 +64,16 @@ const parseActivityDescription = (
 
     return {};
   } catch {
-    // A description may be ordinary text instead of JSON.
-    return {
-      title: value,
-    };
+    return { title: value };
   }
 };
 
 const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
+
+  // Theme
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
 
   const deleteTask = useTaskDelete();
   const currentUserId = useCurrentUserId();
@@ -94,19 +95,22 @@ const TaskDetailsScreen = () => {
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
 
+  // Loading
   if (isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#E8362B" />
+        <ActivityIndicator size="large" color={theme.primary} />
         <Text style={styles.loadingText}>Loading task...</Text>
       </View>
     );
   }
 
+  // Error
   if (error || !data) {
     return (
       <View style={styles.center}>
-        <Ionicons name="alert-circle-outline" size={40} color="#E8362B" />
+        <Ionicons name="alert-circle-outline" size={40} color={theme.error} />
+
         <Text style={styles.errorText}>Could not load task.</Text>
 
         <Pressable onPress={() => router.back()}>
@@ -258,9 +262,7 @@ const TaskDetailsScreen = () => {
         content: trimmedContent,
       },
       {
-        onSuccess: () => {
-          handleCancelEdit();
-        },
+        onSuccess: handleCancelEdit,
         onError: (error) => {
           console.error("EDIT COMMENT ERROR:", error);
 
@@ -296,15 +298,11 @@ const TaskDetailsScreen = () => {
 
   // Format date
   const formatDate = (date: string | null | undefined) => {
-    if (!date) {
-      return "Not set";
-    }
+    if (!date) return "Not set";
 
     const parsedDate = new Date(date);
 
-    if (isNaN(parsedDate.getTime())) {
-      return "Not set";
-    }
+    if (isNaN(parsedDate.getTime())) return "Not set";
 
     return parsedDate.toLocaleString();
   };
@@ -342,7 +340,7 @@ const TaskDetailsScreen = () => {
       {/* Header */}
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={23} color="#222" />
+          <Ionicons name="arrow-back" size={23} color={theme.text} />
         </Pressable>
 
         <Text style={styles.headerTitle}>Task details</Text>
@@ -352,7 +350,8 @@ const TaskDetailsScreen = () => {
             onPress={() => router.push(`/tasks/${id}/edit`)}
             style={styles.editButton}
           >
-            <Ionicons name="create-outline" size={19} color="#E8362B" />
+            <Ionicons name="create-outline" size={19} color={theme.primary} />
+
             <Text style={styles.editButtonText}>Edit</Text>
           </Pressable>
 
@@ -362,9 +361,9 @@ const TaskDetailsScreen = () => {
             disabled={deleteTask.isPending}
           >
             {deleteTask.isPending ? (
-              <ActivityIndicator size="small" color="#E8362B" />
+              <ActivityIndicator size="small" color={theme.primary} />
             ) : (
-              <Ionicons name="trash-outline" size={19} color="#E8362B" />
+              <Ionicons name="trash-outline" size={19} color={theme.primary} />
             )}
           </Pressable>
         </View>
@@ -415,6 +414,7 @@ const TaskDetailsScreen = () => {
             <View style={styles.statusOptions}>
               {STATUS_OPTIONS.map((option) => {
                 const isSelected = task.status === option.value;
+                const isCompleted = option.value === "completed";
 
                 return (
                   <Pressable
@@ -424,21 +424,19 @@ const TaskDetailsScreen = () => {
                     style={[
                       styles.statusOption,
                       isSelected && styles.selectedStatusOption,
-                      updateTaskStatus.isPending && styles.disabledButton,
                       isSelected &&
-                        option.value === "completed" && {
-                          backgroundColor: "#e3f1eb",
-                          borderColor: "#22A06B",
+                        isCompleted && {
+                          backgroundColor: theme.successBackground,
+                          borderColor: theme.success,
                         },
+                      updateTaskStatus.isPending && styles.disabledButton,
                     ]}
                   >
                     {isSelected && (
                       <Ionicons
                         name="checkmark-circle"
                         size={16}
-                        color={
-                          option.value === "completed" ? "#22A06B" : "#E8362B"
-                        }
+                        color={isCompleted ? theme.success : theme.primary}
                       />
                     )}
 
@@ -447,8 +445,8 @@ const TaskDetailsScreen = () => {
                         styles.statusOptionText,
                         isSelected && styles.selectedStatusOptionText,
                         isSelected &&
-                          option.value === "completed" && {
-                            color: "#22A06B",
+                          isCompleted && {
+                            color: theme.success,
                           },
                       ]}
                     >
@@ -465,30 +463,39 @@ const TaskDetailsScreen = () => {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Task information</Text>
 
-          <InfoRow icon="flag-outline" label="Priority" value={task.priority} />
+          <InfoRow
+            icon="flag-outline"
+            label="Priority"
+            value={task.priority}
+            theme={theme}
+          />
 
           <InfoRow
             icon="folder-outline"
             label="Category"
             value={task.category}
+            theme={theme}
           />
 
           <InfoRow
             icon="calendar-outline"
             label="Due date"
             value={formatDate(task.due_date)}
+            theme={theme}
           />
 
           <InfoRow
             icon="create-outline"
             label="Created"
             value={formatDate(task.created_at)}
+            theme={theme}
           />
 
           <InfoRow
             icon="refresh-outline"
             label="Last updated"
             value={formatDate(task.updated_at)}
+            theme={theme}
           />
 
           <InfoRow
@@ -496,6 +503,7 @@ const TaskDetailsScreen = () => {
             label="Completed at"
             value={formatDate(task.completed_at)}
             isLast
+            theme={theme}
           />
         </View>
 
@@ -526,7 +534,7 @@ const TaskDetailsScreen = () => {
                 <Ionicons
                   name={subtask.is_completed ? "checkbox" : "square-outline"}
                   size={23}
-                  color={subtask.is_completed ? "#22A06B" : "#888"}
+                  color={subtask.is_completed ? theme.success : theme.iconMuted}
                 />
 
                 <Text
@@ -540,39 +548,6 @@ const TaskDetailsScreen = () => {
               </Pressable>
             ))
           )}
-
-          {/* Add Subtask */}
-          {/* <View style={styles.addSubtaskContainer}>
-            <TextInput
-              value={subtaskText}
-              onChangeText={setSubtaskText}
-              style={styles.subtaskInput}
-              placeholder="Enter a subtask..."
-              placeholderTextColor="#999"
-              returnKeyType="done"
-              onSubmitEditing={handleAddSubtask}
-              maxLength={120}
-            />
-
-            <Pressable
-              onPress={handleAddSubtask}
-              disabled={addSubtask.isPending || !subtaskText.trim()}
-              style={[
-                styles.addSubtaskButton,
-                (addSubtask.isPending || !subtaskText.trim()) &&
-                  styles.disabledButton,
-              ]}
-            >
-              {addSubtask.isPending ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <>
-                  <Ionicons name="add" size={20} color="#fff" />
-                  <Text style={styles.addSubtaskButtonText}>Add</Text>
-                </>
-              )}
-            </Pressable>
-          </View> */}
         </View>
 
         {/* Comments */}
@@ -603,7 +578,7 @@ const TaskDetailsScreen = () => {
                         style={styles.commentInput}
                         multiline
                         placeholder="Edit your comment..."
-                        placeholderTextColor="#999"
+                        placeholderTextColor={theme.placeholder}
                       />
 
                       <View style={styles.commentActions}>
@@ -620,7 +595,7 @@ const TaskDetailsScreen = () => {
                           style={styles.saveButton}
                         >
                           {editComment.isPending ? (
-                            <ActivityIndicator color="#fff" />
+                            <ActivityIndicator color={theme.textOnPrimary} />
                           ) : (
                             <Text style={styles.saveButtonText}>Save</Text>
                           )}
@@ -651,7 +626,7 @@ const TaskDetailsScreen = () => {
                             <Ionicons
                               name="create-outline"
                               size={19}
-                              color="#555"
+                              color={theme.icon}
                             />
                           </Pressable>
 
@@ -663,7 +638,7 @@ const TaskDetailsScreen = () => {
                             <Ionicons
                               name="trash-outline"
                               size={19}
-                              color="#E8362B"
+                              color={theme.error}
                             />
                           </Pressable>
                         </View>
@@ -682,7 +657,7 @@ const TaskDetailsScreen = () => {
               onChangeText={setCommentText}
               style={styles.commentInput}
               placeholder="Write a comment..."
-              placeholderTextColor="#999"
+              placeholderTextColor={theme.placeholder}
               multiline
             />
 
@@ -696,10 +671,11 @@ const TaskDetailsScreen = () => {
               ]}
             >
               {addComment.isPending ? (
-                <ActivityIndicator color="#fff" />
+                <ActivityIndicator color={theme.textOnPrimary} />
               ) : (
                 <>
-                  <Ionicons name="send" size={17} color="#fff" />
+                  <Ionicons name="send" size={17} color={theme.textOnPrimary} />
+
                   <Text style={styles.sendButtonText}>Send</Text>
                 </>
               )}
@@ -722,7 +698,6 @@ const TaskDetailsScreen = () => {
             <Text style={styles.emptyText}>No activity recorded yet.</Text>
           ) : (
             activity.map((item, index) => {
-              // description is stored as a JSON string in SQLite.
               const description = parseActivityDescription(item.description);
 
               const actionText =
@@ -740,7 +715,7 @@ const TaskDetailsScreen = () => {
                     <Ionicons
                       name={getActivityIcon(item.action)}
                       size={17}
-                      color="#E8362B"
+                      color={theme.primary}
                     />
                   </View>
 
@@ -775,500 +750,471 @@ const TaskDetailsScreen = () => {
   );
 };
 
+// Info Row
 interface InfoRowProps {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
   isLast?: boolean;
+  theme: ThemeColors;
 }
 
-const InfoRow = ({ icon, label, value, isLast }: InfoRowProps) => {
+const InfoRow = ({ icon, label, value, isLast, theme }: InfoRowProps) => {
   return (
-    <View style={[styles.infoRow, isLast && styles.lastInfoRow]}>
-      <View style={styles.infoLeft}>
-        <Ionicons name={icon} size={19} color="#777" />
-        <Text style={styles.infoLabel}>{label}</Text>
+    <View
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingVertical: 13,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.divider,
+        },
+        isLast && { borderBottomWidth: 0 },
+      ]}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          flex: 1,
+        }}
+      >
+        <Ionicons name={icon} size={19} color={theme.icon} />
+
+        <Text
+          style={{
+            fontSize: 13,
+            color: theme.textMuted,
+          }}
+        >
+          {label}
+        </Text>
       </View>
 
-      <Text style={styles.infoValue}>{value}</Text>
+      <Text
+        style={{
+          fontSize: 13,
+          color: theme.text,
+          fontWeight: "600",
+          textTransform: "capitalize",
+          flex: 1,
+          textAlign: "right",
+          marginLeft: 12,
+        }}
+      >
+        {value}
+      </Text>
     </View>
   );
 };
 
 export default TaskDetailsScreen;
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F7F7F7",
-    paddingTop: 50,
-  },
-
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#F7F7F7",
-    padding: 24,
-  },
-
-  loadingText: {
-    marginTop: 12,
-    color: "#777",
-    fontSize: 14,
-  },
-
-  errorText: {
-    marginTop: 12,
-    color: "#333",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  backText: {
-    color: "#E8362B",
-    marginTop: 16,
-    fontWeight: "600",
-  },
-
-  header: {
-    height: 56,
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderBottomColor: "#EEEEEE",
-  },
-
-  backButton: {
-    width: 40,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#222",
-  },
-
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-
-  editButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "#FFF0EE",
-    minWidth: 65,
-  },
-
-  editButtonText: {
-    color: "#E8362B",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  deleteButton: {
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 9,
-    backgroundColor: "#FFF0EE",
-  },
-
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 16,
-  },
-
-  card: {
-    backgroundColor: "#fff",
-    borderRadius: 16,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: "#EEEEEE",
-  },
-
-  taskTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#888",
-    letterSpacing: 1,
-  },
-
-  statusBadge: {
-    backgroundColor: "#FFF2DF",
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-
-  completedBadge: {
-    backgroundColor: "#E5F6ED",
-  },
-
-  statusText: {
-    color: "#B7791F",
-    fontSize: 12,
-    fontWeight: "700",
-    textTransform: "capitalize",
-  },
-
-  completedStatusText: {
-    color: "#168451",
-  },
-
-  taskTitle: {
-    fontSize: 23,
-    fontWeight: "700",
-    color: "#222",
-    marginTop: 16,
-  },
-
-  completedTitle: {
-    color: "#888",
-    textDecorationLine: "line-through",
-  },
-
-  description: {
-    fontSize: 14,
-    color: "#666",
-    lineHeight: 22,
-    marginTop: 10,
-  },
-
-  mutedText: {
-    color: "#999",
-    fontSize: 14,
-    marginTop: 10,
-  },
-
-  statusSection: {
-    marginTop: 22,
-  },
-
-  statusSectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#333",
-    marginBottom: 11,
-  },
-
-  statusOptions: {
-    flexDirection: "row",
-    gap: 8,
-  },
-
-  statusOption: {
-    flex: 1,
-    minHeight: 43,
-    paddingHorizontal: 5,
-    paddingVertical: 10,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: "#EAEAEA",
-    backgroundColor: "#F8F8F8",
-    alignItems: "center",
-    justifyContent: "center",
-    flexDirection: "row",
-    gap: 4,
-  },
-
-  selectedStatusOption: {
-    backgroundColor: "#FFF0EE",
-    borderColor: "#E8362B",
-  },
-
-  statusOptionText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#777",
-  },
-
-  selectedStatusOptionText: {
-    color: "#E8362B",
-    fontWeight: "700",
-  },
-
-  disabledButton: {
-    opacity: 0.55,
-  },
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#222",
-  },
-
-  sectionHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-
-  countText: {
-    fontSize: 12,
-    color: "#888",
-  },
-
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F1F1",
-  },
-
-  lastInfoRow: {
-    borderBottomWidth: 0,
-  },
-
-  infoLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-
-  infoLabel: {
-    fontSize: 13,
-    color: "#777",
-  },
-
-  infoValue: {
-    fontSize: 13,
-    color: "#333",
-    fontWeight: "600",
-    textTransform: "capitalize",
-    flex: 1,
-    textAlign: "right",
-    marginLeft: 12,
-  },
-
-  emptyText: {
-    fontSize: 13,
-    color: "#999",
-    paddingVertical: 12,
-  },
-
-  subtaskRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F1F1",
-  },
-
-  subtaskTitle: {
-    flex: 1,
-    color: "#333",
-    fontSize: 14,
-  },
-
-  strikethrough: {
-    textDecorationLine: "line-through",
-    color: "#999",
-  },
-
-  addSubtaskContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 16,
-  },
-
-  subtaskInput: {
-    flex: 1,
-    backgroundColor: "#F7F7F7",
-    borderWidth: 1,
-    borderColor: "#EAEAEA",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: "#333",
-  },
-
-  addSubtaskButton: {
-    backgroundColor: "#E8362B",
-    borderRadius: 9,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    minWidth: 75,
-  },
-
-  addSubtaskButtonText: {
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  commentContainer: {
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F1F1",
-  },
-
-  commentContent: {
-    color: "#333",
-    fontSize: 14,
-    lineHeight: 21,
-  },
-
-  commentFooter: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 10,
-  },
-
-  commentDate: {
-    fontSize: 11,
-    color: "#999",
-    flex: 1,
-  },
-
-  commentActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-
-  iconButton: {
-    padding: 5,
-  },
-
-  commentInput: {
-    backgroundColor: "#F7F7F7",
-    borderWidth: 1,
-    borderColor: "#EAEAEA",
-    borderRadius: 10,
-    padding: 12,
-    minHeight: 46,
-    maxHeight: 120,
-    fontSize: 14,
-    color: "#333",
-    textAlignVertical: "top",
-  },
-
-  cancelButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-
-  cancelButtonText: {
-    color: "#777",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-
-  saveButton: {
-    backgroundColor: "#E8362B",
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 8,
-    minWidth: 65,
-    alignItems: "center",
-  },
-
-  saveButtonText: {
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  addCommentContainer: {
-    marginTop: 18,
-    gap: 10,
-  },
-
-  sendButton: {
-    backgroundColor: "#E8362B",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 9,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    alignSelf: "flex-end",
-    minWidth: 90,
-  },
-
-  sendButtonText: {
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  activityRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F1F1",
-  },
-
-  lastActivityRow: {
-    borderBottomWidth: 0,
-  },
-
-  activityIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "#FFF0EE",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  activityContent: {
-    flex: 1,
-  },
-
-  activityTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#333",
-    textTransform: "capitalize",
-  },
-
-  activityDescription: {
-    fontSize: 12,
-    color: "#777",
-    marginTop: 4,
-    textTransform: "capitalize",
-  },
-
-  activityDate: {
-    fontSize: 11,
-    color: "#999",
-    marginTop: 6,
-  },
-});
+// Theme-aware styles
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.background,
+      paddingTop: 50,
+    },
+
+    center: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.background,
+      padding: 24,
+    },
+
+    loadingText: {
+      marginTop: 12,
+      color: theme.textMuted,
+      fontSize: 14,
+    },
+
+    errorText: {
+      marginTop: 12,
+      color: theme.text,
+      fontSize: 16,
+      fontWeight: "600",
+    },
+
+    backText: {
+      color: theme.primary,
+      marginTop: 16,
+      fontWeight: "600",
+    },
+
+    header: {
+      height: 56,
+      paddingHorizontal: 16,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      borderBottomWidth: 1,
+      borderBottomColor: theme.border,
+    },
+
+    backButton: {
+      width: 40,
+      height: 40,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    headerTitle: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: theme.text,
+    },
+
+    headerActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+
+    editButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 8,
+      backgroundColor: theme.primaryLight,
+      minWidth: 65,
+    },
+
+    editButtonText: {
+      color: theme.primary,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+
+    deleteButton: {
+      width: 38,
+      height: 38,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 9,
+      backgroundColor: theme.primaryLight,
+    },
+
+    scrollContent: {
+      padding: 16,
+      paddingBottom: 40,
+      gap: 16,
+    },
+
+    card: {
+      backgroundColor: theme.card,
+      borderRadius: 16,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+
+    taskTopRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+    },
+
+    sectionLabel: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: theme.textMuted,
+      letterSpacing: 1,
+    },
+
+    statusBadge: {
+      backgroundColor: theme.pendingBackground,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 20,
+    },
+
+    completedBadge: {
+      backgroundColor: theme.successBackground,
+    },
+
+    statusText: {
+      color: theme.pendingText,
+      fontSize: 12,
+      fontWeight: "700",
+      textTransform: "capitalize",
+    },
+
+    completedStatusText: {
+      color: theme.success,
+    },
+
+    taskTitle: {
+      fontSize: 23,
+      fontWeight: "700",
+      color: theme.text,
+      marginTop: 16,
+    },
+
+    completedTitle: {
+      color: theme.textMuted,
+      textDecorationLine: "line-through",
+    },
+
+    description: {
+      fontSize: 14,
+      color: theme.textSecondary,
+      lineHeight: 22,
+      marginTop: 10,
+    },
+
+    mutedText: {
+      color: theme.textMuted,
+      fontSize: 14,
+      marginTop: 10,
+    },
+
+    statusSection: {
+      marginTop: 22,
+    },
+
+    statusSectionTitle: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: theme.text,
+      marginBottom: 11,
+    },
+
+    statusOptions: {
+      flexDirection: "row",
+      gap: 8,
+    },
+
+    statusOption: {
+      flex: 1,
+      minHeight: 43,
+      paddingHorizontal: 5,
+      paddingVertical: 10,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.secondaryBackground,
+      alignItems: "center",
+      justifyContent: "center",
+      flexDirection: "row",
+      gap: 4,
+    },
+
+    selectedStatusOption: {
+      backgroundColor: theme.primaryLight,
+      borderColor: theme.primary,
+    },
+
+    statusOptionText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: theme.textMuted,
+    },
+
+    selectedStatusOptionText: {
+      color: theme.primary,
+      fontWeight: "700",
+    },
+
+    disabledButton: {
+      opacity: 0.55,
+    },
+
+    sectionTitle: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: theme.text,
+    },
+
+    sectionHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 12,
+    },
+
+    countText: {
+      fontSize: 12,
+      color: theme.textMuted,
+    },
+
+    emptyText: {
+      fontSize: 13,
+      color: theme.textMuted,
+      paddingVertical: 12,
+    },
+
+    subtaskRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.divider,
+    },
+
+    subtaskTitle: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 14,
+    },
+
+    strikethrough: {
+      textDecorationLine: "line-through",
+      color: theme.textMuted,
+    },
+
+    commentContainer: {
+      paddingVertical: 13,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.divider,
+    },
+
+    commentContent: {
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 21,
+    },
+
+    commentFooter: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginTop: 10,
+    },
+
+    commentDate: {
+      fontSize: 11,
+      color: theme.textMuted,
+      flex: 1,
+    },
+
+    commentActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+
+    iconButton: {
+      padding: 5,
+    },
+
+    commentInput: {
+      backgroundColor: theme.inputBackground,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 10,
+      padding: 12,
+      minHeight: 46,
+      maxHeight: 120,
+      fontSize: 14,
+      color: theme.text,
+      textAlignVertical: "top",
+    },
+
+    cancelButton: {
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+
+    cancelButtonText: {
+      color: theme.textMuted,
+      fontSize: 13,
+      fontWeight: "600",
+    },
+
+    saveButton: {
+      backgroundColor: theme.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 9,
+      borderRadius: 8,
+      minWidth: 65,
+      alignItems: "center",
+    },
+
+    saveButtonText: {
+      color: theme.textOnPrimary,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+
+    addCommentContainer: {
+      marginTop: 18,
+      gap: 10,
+    },
+
+    sendButton: {
+      backgroundColor: theme.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderRadius: 9,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      alignSelf: "flex-end",
+      minWidth: 90,
+    },
+
+    sendButtonText: {
+      color: theme.textOnPrimary,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+
+    activityRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 12,
+      paddingVertical: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.activityLine,
+    },
+
+    lastActivityRow: {
+      borderBottomWidth: 0,
+    },
+
+    activityIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: theme.primaryLight,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    activityContent: {
+      flex: 1,
+    },
+
+    activityTitle: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: theme.text,
+      textTransform: "capitalize",
+    },
+
+    activityDescription: {
+      fontSize: 12,
+      color: theme.textMuted,
+      marginTop: 4,
+      textTransform: "capitalize",
+    },
+
+    activityDate: {
+      fontSize: 11,
+      color: theme.textMuted,
+      marginTop: 6,
+    },
+  });

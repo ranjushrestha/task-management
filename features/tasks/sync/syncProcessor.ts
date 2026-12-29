@@ -1,917 +1,423 @@
-import type * as SQLite from "expo-sqlite";
+import type { SyncEntityType, SyncOperationType } from "./sync.types";
 
-import NetInfo from "@react-native-community/netinfo";
-import * as Crypto from "expo-crypto";
-import { supabase } from "../../../lib/supabase";
-import { getTaskDatabase } from "../database/taskDatabase";
+export type SyncLogLevel = "INFO" | "WARN" | "ERROR";
 
-import {
-  createRemoteTask,
-  deleteRemoteTask,
-  updateRemoteTask,
-} from "../repositories/taskRemoteRepository";
+export type SyncLogEvent =
+  | "SYNC_STARTED"
+  | "SYNC_COMPLETED"
+  | "SYNC_FAILED"
+  | "OPERATION_STARTED"
+  | "OPERATION_COMPLETED"
+  | "OPERATION_FAILED"
+  | "OPERATION_SKIPPED"
+  | "OPERATION_RETRIED"
+  | "OPERATION_RECOVERED"
+  | "DEPENDENCY_BLOCKED"
+  | "NETWORK_OFFLINE"
+  | "NETWORK_ONLINE"
+  | "CONFLICT_DETECTED"
+  | "CONFLICT_RESOLVED";
 
-import {
-  createRemoteSubtask,
-  deleteRemoteSubtask,
-  updateRemoteSubtask,
-} from "../repositories/subtaskRemoteRepository";
+export interface SyncErrorDetails {
+  message: string;
+  code: string | null;
+  details: string | null;
+  hint: string | null;
+}
 
-import {
-  createRemoteComment,
-  deleteRemoteComment,
-  updateRemoteComment,
-} from "../repositories/commentRemoteRepository";
+export interface SyncLogDetails {
+  operationId?: string;
+  entityId?: string;
+  entityType?: SyncEntityType;
+  operation?: SyncOperationType;
+  retryCount?: number;
+  message?: string;
+  error?: unknown;
+  errorCode?: string | null;
+  errorDetails?: string | null;
+  errorHint?: string | null;
+  durationMs?: number;
+  metadata?: Record<string, unknown>;
+}
 
-import type {
-  SyncEntityType,
-  SyncOperationResult,
-  SyncQueueItem,
-  SyncResult,
-} from "./sync.types";
-
-import {
-  getEligibleOperationCount,
-  getEligibleOperations,
-  markOperationBlockedByConflict,
-  markOperationComplete,
-  markOperationFailed,
-  markOperationProcessing,
-  recoverStuckOperations,
-} from "./syncQueueRepository";
-
-import {
-  saveSyncConflict,
-  updateOpenConflictLocalSnapshot,
-} from "./syncConflictResolver";
-import {
-  logOperationCompleted,
-  logOperationFailed,
-  logOperationStarted,
-  logSyncCompleted,
-  logSyncStarted,
-} from "./syncLogger";
-import { scheduleRetry } from "./syncRetry";
-
-const BATCH_SIZE = 50;
-const MAX_RETRIES = 5;
+export interface SyncLogEntry {
+  timestamp: string;
+  level: SyncLogLevel;
+  event: SyncLogEvent;
+  message: string;
+  details?: SyncLogDetails;
+}
 
 /**
- * Removes SQLite-only properties and returns only
- * columns that belong to the corresponding Supabase table.
+ * Extracts useful information from unknown errors,
+ * including Supabase/PostgreSQL errors.
  */
-function buildRemotePayload(
+export function extractSyncError(error: unknown): SyncErrorDetails {
+  if (typeof error === "string") {
+    return {
+      message: error,
+      code: null,
+      details: null,
+      hint: null,
+    };
+  }
+
+  if (error instanceof Error) {
+    const value = error as Error & {
+      code?: string;
+      details?: string;
+      hint?: string;
+    };
+
+    return {
+      message: value.message || "Unknown synchronization error",
+      code: value.code ?? null,
+      details: value.details ?? null,
+      hint: value.hint ?? null,
+    };
+  }
+
+  if (typeof error === "object" && error !== null) {
+    const value = error as Record<string, unknown>;
+
+    return {
+      message:
+        typeof value.message === "string"
+          ? value.message
+          : "Unknown synchronization error",
+
+      code: typeof value.code === "string" ? value.code : null,
+
+      details: typeof value.details === "string" ? value.details : null,
+
+      hint: typeof value.hint === "string" ? value.hint : null,
+    };
+  }
+
+  return {
+    message: "Unknown synchronization error",
+    code: null,
+    details: null,
+    hint: null,
+  };
+}
+
+/**
+ * Creates a structured log entry.
+ */
+function createLogEntry(
+  level: SyncLogLevel,
+  event: SyncLogEvent,
+  message: string,
+  details?: SyncLogDetails,
+): SyncLogEntry {
+  return {
+    timestamp: new Date().toISOString(),
+    level,
+    event,
+    message,
+    details,
+  };
+}
+
+/**
+ * Writes a structured log entry to the console.
+ */
+function writeLog(entry: SyncLogEntry): void {
+  const prefix = `[SYNC][${entry.level}][${entry.event}]`;
+
+  const output = {
+    timestamp: entry.timestamp,
+    message: entry.message,
+    ...entry.details,
+  };
+
+  switch (entry.level) {
+    case "INFO":
+      console.info(prefix, output);
+      break;
+
+    case "WARN":
+      console.warn(prefix, output);
+      break;
+
+    case "ERROR":
+      console.error(prefix, output);
+      break;
+  }
+}
+
+/**
+ * General synchronization logger.
+ */
+export function logSync(
+  level: SyncLogLevel,
+  event: SyncLogEvent,
+  message: string,
+  details?: SyncLogDetails,
+): void {
+  writeLog(createLogEntry(level, event, message, details));
+}
+
+/**
+ * Logs when synchronization starts.
+ */
+export function logSyncStarted(totalOperations: number): void {
+  logSync("INFO", "SYNC_STARTED", "Synchronization started", {
+    metadata: {
+      totalOperations,
+    },
+  });
+}
+
+/**
+ * Logs when synchronization completes.
+ */
+export function logSyncCompleted(
+  successful: number,
+  failed: number,
+  skipped: number,
+  durationMs: number,
+): void {
+  logSync(
+    failed > 0 ? "WARN" : "INFO",
+    "SYNC_COMPLETED",
+    "Synchronization completed",
+    {
+      durationMs,
+      metadata: {
+        successful,
+        failed,
+        skipped,
+        total: successful + failed + skipped,
+      },
+    },
+  );
+}
+
+/**
+ * Logs when the entire synchronization process fails.
+ */
+export function logSyncFailed(error: unknown): void {
+  const errorDetails = extractSyncError(error);
+
+  logSync("ERROR", "SYNC_FAILED", "Synchronization process failed", {
+    message: errorDetails.message,
+    error,
+    errorCode: errorDetails.code,
+    errorDetails: errorDetails.details,
+    errorHint: errorDetails.hint,
+  });
+}
+
+/**
+ * Logs when an operation starts.
+ */
+export function logOperationStarted(
+  operationId: string,
   entityType: SyncEntityType,
-  payload: Record<string, unknown>,
-): Record<string, unknown> {
-  switch (entityType) {
-    case "task":
-      return pickFields(payload, [
-        "id",
-        "user_id",
-        "title",
-        "description",
-        "priority",
-        "status",
-        "category",
-        "due_date",
-        "reminder_at",
-        "estimated_hours",
-        "created_at",
-        "updated_at",
-        "completed_at",
-      ]);
-
-    case "subtask":
-      return pickFields(payload, [
-        "id",
-        "task_id",
-        "title",
-        "is_completed",
-        "created_at",
-        "updated_at",
-      ]);
-
-    case "comment":
-      return pickFields(payload, [
-        "id",
-        "task_id",
-        "user_id",
-        "content",
-        "created_at",
-        "updated_at",
-      ]);
-
-    case "activity":
-      return pickFields(payload, [
-        "id",
-        "task_id",
-        "user_id",
-        "action",
-        "description",
-        "created_at",
-      ]);
-
-    default:
-      throw new Error(`Unsupported entity type: ${entityType}`);
-  }
+  entityId: string,
+  operation: SyncOperationType,
+): void {
+  logSync(
+    "INFO",
+    "OPERATION_STARTED",
+    `${operation} ${entityType} operation started`,
+    {
+      operationId,
+      entityType,
+      entityId,
+      operation,
+    },
+  );
 }
 
 /**
- * Picks only allowed properties from an object.
+ * Logs when an operation succeeds.
  */
-function pickFields(
-  source: Record<string, unknown>,
-  allowedFields: string[],
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-
-  for (const field of allowedFields) {
-    if (field in source) {
-      result[field] = source[field];
-    }
-  }
-
-  return result;
-}
-
-/**
- * Parses the JSON payload stored in SQLite.
- */
-function parseQueuePayload(operation: SyncQueueItem): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(operation.payload);
-
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      throw new Error("Queue payload must be a JSON object.");
-    }
-
-    return parsed as Record<string, unknown>;
-  } catch (error) {
-    throw new Error(
-      `Invalid payload for operation ${operation.id}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
-}
-
-/**
- * Executes a CREATE operation using the correct remote repository.
- */
-async function createRemoteEntity(
+export function logOperationCompleted(
+  operationId: string,
   entityType: SyncEntityType,
-  payload: Record<string, unknown>,
-): Promise<number | null> {
-  const remotePayload = buildRemotePayload(entityType, payload);
-
-  switch (entityType) {
-    case "task":
-      return await createRemoteTask(
-        remotePayload as Parameters<typeof createRemoteTask>[0],
-      );
-
-    case "subtask":
-      return await createRemoteSubtask(
-        remotePayload as Parameters<typeof createRemoteSubtask>[0],
-      );
-
-    case "comment":
-      return await createRemoteComment(
-        remotePayload as Parameters<typeof createRemoteComment>[0],
-      );
-
-    case "activity": {
-      const { error } = await supabase
-        .from("task_activity")
-        .upsert(remotePayload, { onConflict: "id" });
-
-      if (error) throw error;
-      return null;
-    }
-
-    default:
-      throw new Error(`Unsupported entity type: ${entityType}`);
-  }
+  entityId: string,
+  operation: SyncOperationType,
+  durationMs?: number,
+): void {
+  logSync(
+    "INFO",
+    "OPERATION_COMPLETED",
+    `${operation} ${entityType} operation completed`,
+    {
+      operationId,
+      entityType,
+      entityId,
+      operation,
+      durationMs,
+    },
+  );
 }
 
-interface RemoteVersionUpdateResult {
-  status: "success" | "conflict" | "not_found" | "unauthorized";
-  data: Record<string, unknown> | null;
-  version: number | null;
+/**
+ * Logs an operation failure with complete error information.
+ */
+export function logOperationFailed(
+  operationId: string,
+  entityType: SyncEntityType,
+  entityId: string,
+  operation: SyncOperationType,
+  error: unknown,
+  retryCount?: number,
+): void {
+  const errorDetails = extractSyncError(error);
+
+  logSync(
+    "ERROR",
+    "OPERATION_FAILED",
+    `${operation} ${entityType} operation failed`,
+    {
+      operationId,
+      entityType,
+      entityId,
+      operation,
+      retryCount,
+
+      message: errorDetails.message,
+      error,
+      errorCode: errorDetails.code,
+      errorDetails: errorDetails.details,
+      errorHint: errorDetails.hint,
+    },
+  );
 }
 
-// Executes an UPDATE operation and preserves the RPC result for conflict handling.
+/**
+ * Logs when an operation is skipped.
+ */
+export function logOperationSkipped(operationId: string, reason: string): void {
+  logSync("WARN", "OPERATION_SKIPPED", "Synchronization operation skipped", {
+    operationId,
+    message: reason,
+  });
+}
 
-async function updateRemoteEntity(
+/**
+ * Logs when an operation is scheduled for retry.
+ */
+export function logOperationRetried(
+  operationId: string,
+  retryCount: number,
+  nextRetryAt: string,
+  error?: unknown,
+): void {
+  const errorDetails = error ? extractSyncError(error) : null;
+
+  logSync(
+    "WARN",
+    "OPERATION_RETRIED",
+    "Synchronization operation scheduled for retry",
+    {
+      operationId,
+      retryCount,
+      message: errorDetails?.message ?? "Operation scheduled for retry",
+      error,
+      errorCode: errorDetails?.code,
+      errorDetails: errorDetails?.details,
+      errorHint: errorDetails?.hint,
+      metadata: {
+        nextRetryAt,
+      },
+    },
+  );
+}
+
+/**
+ * Logs when an interrupted operation is recovered.
+ */
+export function logOperationRecovered(operationId: string): void {
+  logSync(
+    "WARN",
+    "OPERATION_RECOVERED",
+    "Interrupted synchronization operation recovered",
+    {
+      operationId,
+    },
+  );
+}
+
+/**
+ * Logs when an operation is blocked by an incomplete dependency.
+ */
+export function logDependencyBlocked(
+  operationId: string,
+  dependencyOperationId: string,
+): void {
+  logSync(
+    "WARN",
+    "DEPENDENCY_BLOCKED",
+    "Operation is waiting for its dependency",
+    {
+      operationId,
+      metadata: {
+        dependencyOperationId,
+      },
+    },
+  );
+}
+
+/**
+ * Logs network connectivity changes.
+ */
+export function logNetworkStatus(isConnected: boolean): void {
+  logSync(
+    isConnected ? "INFO" : "WARN",
+    isConnected ? "NETWORK_ONLINE" : "NETWORK_OFFLINE",
+    isConnected
+      ? "Network connection available"
+      : "Network connection unavailable",
+  );
+}
+
+/**
+ * Logs when a synchronization conflict is detected.
+ */
+export function logConflictDetected(
   entityType: SyncEntityType,
   entityId: string,
   baseVersion: number,
-  payload: Record<string, unknown>,
-): Promise<RemoteVersionUpdateResult> {
-  switch (entityType) {
-    case "task": {
-      const updates = pickFields(payload, [
-        "title",
-        "description",
-        "priority",
-        "status",
-        "category",
-        "due_date",
-        "reminder_at",
-        "estimated_hours",
-        "completed_at",
-      ]);
-
-      return (await updateRemoteTask(
-        entityId,
+  serverVersion: number,
+): void {
+  logSync(
+    "WARN",
+    "CONFLICT_DETECTED",
+    `Synchronization conflict detected for ${entityType}`,
+    {
+      entityType,
+      entityId,
+      metadata: {
         baseVersion,
-        updates,
-      )) as unknown as RemoteVersionUpdateResult;
-    }
-
-    case "subtask": {
-      const updates = pickFields(payload, ["title", "is_completed"]);
-
-      return (await updateRemoteSubtask(
-        entityId,
-        baseVersion,
-        updates,
-      )) as unknown as RemoteVersionUpdateResult;
-    }
-
-    case "comment": {
-      const updates = pickFields(payload, ["content"]);
-
-      return (await updateRemoteComment(
-        entityId,
-        baseVersion,
-        updates,
-      )) as unknown as RemoteVersionUpdateResult;
-    }
-
-    case "activity":
-      throw new Error("Activity records are immutable and cannot be updated.");
-
-    default:
-      throw new Error(`Unsupported entity type: ${entityType}`);
-  }
+        serverVersion,
+      },
+    },
+  );
 }
+
 /**
- * Executes a DELETE operation using the correct remote repository.
+ * Logs when a synchronization conflict is resolved.
  */
-async function deleteRemoteEntity(
+export function logConflictResolved(
   entityType: SyncEntityType,
   entityId: string,
-): Promise<void> {
-  switch (entityType) {
-    case "task":
-      await deleteRemoteTask(entityId);
-      return;
-
-    case "subtask":
-      await deleteRemoteSubtask(entityId);
-      return;
-
-    case "comment":
-      await deleteRemoteComment(entityId);
-      return;
-
-    case "activity": {
-      const { error } = await supabase
-        .from("task_activity")
-        .delete()
-        .eq("id", entityId);
-
-      if (error) throw error;
-      return;
-    }
-
-    default:
-      throw new Error(`Unsupported entity type: ${entityType}`);
-  }
-}
-
-/**
- * Sends one queue operation to Supabase.
- */
-async function executeRemoteOperation(
-  operation: SyncQueueItem,
-  payload: Record<string, unknown>,
-): Promise<RemoteVersionUpdateResult | null> {
-  switch (operation.operation) {
-    case "CREATE": {
-      const version = await createRemoteEntity(operation.entity_type, payload);
-      return version === null
-        ? null
-        : { status: "success", data: null, version };
-    }
-
-    case "UPDATE":
-      return await updateRemoteEntity(
-        operation.entity_type,
-        operation.entity_id,
-        operation.base_version,
-        payload,
-      );
-
-    case "DELETE":
-      await deleteRemoteEntity(operation.entity_type, operation.entity_id);
-      return null;
-
-    default:
-      throw new Error(`Unsupported operation: ${operation.operation}`);
-  }
-}
-
-/**
- * Gets the corresponding local SQLite table.
- */
-function getLocalTable(entityType: SyncEntityType): string {
-  switch (entityType) {
-    case "task":
-      return "tasks";
-
-    case "subtask":
-      return "subtasks";
-
-    case "comment":
-      return "task_comments";
-
-    case "activity":
-      return "task_activity";
-
-    default:
-      throw new Error(`Unsupported entity type: ${entityType}`);
-  }
-}
-
-/**
- * Updates local synchronization metadata after Supabase confirms
- * the remote operation.
- */
-async function updateLocalSyncStatus(
-  db: SQLite.SQLiteDatabase,
-  operation: SyncQueueItem,
-  payload: Record<string, unknown>,
-  confirmedServerVersion: number | null = null,
-  confirmedServerData: Record<string, unknown> | null = null,
-): Promise<void> {
-  const table = getLocalTable(operation.entity_type);
-  const payloadVersion =
-    typeof payload.local_version === "number" ? payload.local_version : null;
-
-  if (operation.operation === "DELETE") {
-    if (
-      operation.entity_type === "task" ||
-      operation.entity_type === "subtask"
-    ) {
-      await db.runAsync(
-        `UPDATE ${table}
-         SET sync_status = 'synced',
-             last_sync_error = NULL
-         WHERE id = ?`,
-        operation.entity_id,
-      );
-    }
-    return;
-  }
-
-  if (payloadVersion !== null) {
-    await db.runAsync(
-      `UPDATE ${table}
-       SET sync_status = CASE
-             WHEN local_version = ? THEN 'synced'
-             ELSE 'pending'
-           END,
-           server_version = COALESCE(?, server_version + 1),
-           last_sync_error = NULL
-       WHERE id = ?`,
-      payloadVersion,
-      confirmedServerVersion,
-      operation.entity_id,
-    );
-
-    if (operation.operation === "CREATE") {
-      const createdRow = await db.getFirstAsync<{ server_version: number }>(
-        `SELECT server_version FROM ${table} WHERE id = ?`,
-        operation.entity_id,
-      );
-
-      if (createdRow) {
-        await db.runAsync(
-          `UPDATE sync_queue
-           SET base_version = ?,
-               base_payload = ?,
-               updated_at = ?
-           WHERE entity_type = ?
-             AND entity_id = ?
-             AND operation = 'UPDATE'
-             AND status = 'PENDING'`,
-          createdRow.server_version,
-          JSON.stringify(payload),
-          new Date().toISOString(),
-          operation.entity_type,
-          operation.entity_id,
-        );
-      }
-    }
-
-    if (
-      operation.operation === "UPDATE" &&
-      confirmedServerVersion !== null &&
-      confirmedServerData !== null
-    ) {
-      await db.runAsync(
-        `UPDATE sync_queue
-         SET base_version = ?,
-             base_payload = ?,
-             updated_at = ?
-         WHERE entity_type = ?
-           AND entity_id = ?
-           AND operation = 'UPDATE'
-           AND status = 'PENDING'
-           AND id != ?`,
-        confirmedServerVersion,
-        JSON.stringify(confirmedServerData),
-        new Date().toISOString(),
-        operation.entity_type,
-        operation.entity_id,
-        operation.id,
-      );
-    }
-    return;
-  }
-
-  await db.runAsync(
-    `UPDATE ${table}
-     SET sync_status = 'synced',
-         server_version = COALESCE(?, server_version + 1),
-         last_sync_error = NULL
-     WHERE id = ?`,
-    confirmedServerVersion,
-    operation.entity_id,
+  resolution: string,
+): void {
+  logSync(
+    "INFO",
+    "CONFLICT_RESOLVED",
+    `Synchronization conflict resolved for ${entityType}`,
+    {
+      entityType,
+      entityId,
+      metadata: {
+        resolution,
+      },
+    },
   );
-}
-
-/**
- * Records a synchronization error on the local entity.
- */
-async function updateLocalSyncError(
-  db: SQLite.SQLiteDatabase,
-  operation: SyncQueueItem,
-  errorMessage: string,
-  permanentlyFailed: boolean,
-): Promise<void> {
-  const table = getLocalTable(operation.entity_type);
-
-  await db.runAsync(
-    `UPDATE ${table}
-     SET
-       sync_status = ?,
-       last_sync_error = ?
-     WHERE id = ?`,
-    permanentlyFailed ? "failed" : "pending",
-    errorMessage,
-    operation.entity_id,
-  );
-}
-
-function parseBasePayload(operation: SyncQueueItem): Record<string, unknown> {
-  if (!operation.base_payload) {
-    throw new Error(
-      `Missing base_payload for ${operation.entity_type} UPDATE ${operation.entity_id}. Recreate this update after applying the base_payload queue changes.`,
-    );
-  }
-
-  const parsed: unknown = JSON.parse(operation.base_payload);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`Invalid base_payload for operation ${operation.id}.`);
-  }
-  return parsed as Record<string, unknown>;
-}
-
-function getEditableFields(entityType: SyncEntityType): string[] {
-  switch (entityType) {
-    case "task":
-      return [
-        "title",
-        "description",
-        "priority",
-        "status",
-        "category",
-        "due_date",
-        "reminder_at",
-        "estimated_hours",
-        "completed_at",
-      ];
-    case "subtask":
-      return ["title", "is_completed"];
-    case "comment":
-      return ["content"];
-    case "activity":
-      return [];
-  }
-}
-
-function valuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
-}
-
-function isRemoteStateAlreadyApplied(
-  entityType: SyncEntityType,
-  localPayload: Record<string, unknown>,
-  serverPayload: Record<string, unknown>,
-): boolean {
-  const fields = getEditableFields(entityType);
-  const changedFields = fields.filter((field) => field in localPayload);
-  return (
-    changedFields.length > 0 &&
-    changedFields.every((field) =>
-      valuesEqual(localPayload[field], serverPayload[field]),
-    )
-  );
-}
-
-function findConflictingFields(
-  entityType: SyncEntityType,
-  base: Record<string, unknown>,
-  local: Record<string, unknown>,
-  server: Record<string, unknown>,
-): string[] {
-  return getEditableFields(entityType).filter(
-    (field) =>
-      !valuesEqual(base[field], local[field]) &&
-      !valuesEqual(base[field], server[field]),
-  );
-}
-
-async function persistVersionConflict(
-  db: SQLite.SQLiteDatabase,
-  operation: SyncQueueItem,
-  localPayload: Record<string, unknown>,
-  result: RemoteVersionUpdateResult,
-): Promise<void> {
-  if (!result.data || result.version === null) {
-    throw new Error(
-      "The RPC reported a conflict without returning the current server row and version.",
-    );
-  }
-
-  if (operation.entity_type === "activity") {
-    throw new Error("Activity records cannot have version conflicts.");
-  }
-
-  const basePayload = parseBasePayload(operation);
-  const localVersion =
-    typeof localPayload.local_version === "number"
-      ? localPayload.local_version
-      : operation.base_version + 1;
-
-  await saveSyncConflict(db, {
-    id: Crypto.randomUUID(),
-    entityType: operation.entity_type,
-    entityId: operation.entity_id,
-    userId: operation.user_id,
-    baseVersion: operation.base_version,
-    localVersion,
-    serverVersion: result.version,
-    basePayload,
-    localPayload,
-    serverPayload: result.data,
-    conflictingFields: findConflictingFields(
-      operation.entity_type,
-      basePayload,
-      localPayload,
-      result.data,
-    ),
-  });
-
-  // server_version means the latest server version we have observed, even
-  // while the local content remains unresolved and unsynchronized.
-  const table = getLocalTable(operation.entity_type);
-  await db.runAsync(
-    `UPDATE ${table}
-     SET server_version = ?
-     WHERE id = ?`,
-    result.version,
-    operation.entity_id,
-  );
-}
-
-/**
- * Converts an unknown error into a readable string.
- */
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return "Unknown synchronization error";
-  }
-}
-
-/**
- * Processes one queue operation.
- */
-export async function processOneOperation(
-  db: SQLite.SQLiteDatabase,
-  operation: SyncQueueItem,
-): Promise<SyncOperationResult> {
-  if (
-    operation.operation === "UPDATE" &&
-    operation.entity_type !== "activity"
-  ) {
-    const openConflict = await db.getFirstAsync<{ id: string }>(
-      `SELECT id
-       FROM sync_conflicts
-       WHERE entity_type = ?
-         AND entity_id = ?
-         AND user_id = ?
-         AND status = 'OPEN'
-       LIMIT 1`,
-      operation.entity_type,
-      operation.entity_id,
-      operation.user_id,
-    );
-
-    if (openConflict) {
-      const blockedPayload = parseQueuePayload(operation);
-      const message = `Blocked by unresolved conflict for ${operation.entity_type} ${operation.entity_id}.`;
-      await db.withTransactionAsync(async () => {
-        await updateOpenConflictLocalSnapshot(db, {
-          entityType: operation.entity_type as "task" | "subtask" | "comment",
-          entityId: operation.entity_id,
-          userId: operation.user_id,
-          localPayload: blockedPayload,
-        });
-        await markOperationBlockedByConflict(db, operation.id, message);
-        await updateLocalSyncError(db, operation, message, true);
-      });
-      return {
-        success: false,
-        operationId: operation.id,
-        entityType: operation.entity_type,
-        entityId: operation.entity_id,
-        error: message,
-      };
-    }
-  }
-
-  const claimed = await markOperationProcessing(db, operation.id);
-
-  if (!claimed) {
-    return {
-      success: false,
-      operationId: operation.id,
-      entityType: operation.entity_type,
-      entityId: operation.entity_id,
-      error: "Operation could not be claimed.",
-    };
-  }
-
-  logOperationStarted(
-    operation.id,
-    operation.entity_type,
-    operation.entity_id,
-    operation.operation,
-  );
-
-  try {
-    const payload = parseQueuePayload(operation);
-
-    const remoteResult = await executeRemoteOperation(operation, payload);
-
-    if (
-      remoteResult &&
-      remoteResult.status === "conflict" &&
-      remoteResult.data &&
-      isRemoteStateAlreadyApplied(
-        operation.entity_type,
-        payload,
-        remoteResult.data,
-      )
-    ) {
-      // The previous attempt may have reached Supabase but crashed before the
-      // local queue was committed. Treat matching remote values as idempotent success.
-      remoteResult.status = "success";
-    } else if (remoteResult && remoteResult.status === "conflict") {
-      const message = `Version conflict detected for ${operation.entity_type} ${operation.entity_id}. Review the OPEN conflict in sync_conflicts.`;
-      await db.withTransactionAsync(async () => {
-        await persistVersionConflict(db, operation, payload, remoteResult);
-        await markOperationFailed(db, operation.id, message);
-        await updateLocalSyncError(db, operation, message, true);
-      });
-      logOperationFailed(
-        operation.id,
-        operation.entity_type,
-        operation.entity_id,
-        operation.operation,
-        message,
-        operation.retry_count + 1,
-      );
-      return {
-        success: false,
-        operationId: operation.id,
-        entityType: operation.entity_type,
-        entityId: operation.entity_id,
-        error: message,
-      };
-    }
-
-    if (remoteResult && remoteResult.status !== "success") {
-      const message = `Remote ${remoteResult.status} response for ${operation.entity_type} ${operation.entity_id}.`;
-      await markOperationFailed(db, operation.id, message);
-      await updateLocalSyncError(db, operation, message, true);
-      return {
-        success: false,
-        operationId: operation.id,
-        entityType: operation.entity_type,
-        entityId: operation.entity_id,
-        error: message,
-      };
-    }
-
-    if (
-      operation.operation === "UPDATE" &&
-      operation.entity_type !== "activity" &&
-      (typeof remoteResult?.version !== "number" ||
-        !Number.isFinite(remoteResult.version) ||
-        !remoteResult.data)
-    ) {
-      throw new Error(
-        `Successful ${operation.entity_type} UPDATE did not return a valid server version.`,
-      );
-    }
-
-    // Commit local version metadata and queue completion together. This closes
-    // the local crash window between updating server_version and completing
-    // the durable outbox operation.
-    await db.withTransactionAsync(async () => {
-      await updateLocalSyncStatus(
-        db,
-        operation,
-        payload,
-        remoteResult?.version ?? null,
-        remoteResult?.data ?? null,
-      );
-
-      const completed = await markOperationComplete(db, operation.id);
-      if (!completed) {
-        throw new Error(
-          "Remote operation succeeded, but the local queue could not be marked completed.",
-        );
-      }
-    });
-
-    logOperationCompleted(
-      operation.id,
-      operation.entity_type,
-      operation.entity_id,
-      operation.operation,
-    );
-
-    return {
-      success: true,
-      operationId: operation.id,
-      entityType: operation.entity_type,
-      entityId: operation.entity_id,
-    };
-  } catch (error) {
-    const errorMessage = getErrorMessage(error);
-
-    logOperationFailed(
-      operation.id,
-      operation.entity_type,
-      operation.entity_id,
-      operation.operation,
-      error,
-      operation.retry_count + 1,
-    );
-
-    // Older queued UPDATEs may predate base_payload capture. Their original
-    // snapshot cannot be reconstructed safely, so stop rather than retrying
-    // an operation that can never produce a valid conflict record.
-    const missingBaseSnapshot = errorMessage.includes("Missing base_payload");
-
-    if (missingBaseSnapshot) {
-      await markOperationFailed(db, operation.id, errorMessage);
-      await updateLocalSyncError(db, operation, errorMessage, true);
-    } else {
-      await scheduleRetry(db, operation, error);
-      const permanentlyFailed = operation.retry_count + 1 >= MAX_RETRIES;
-      await updateLocalSyncError(
-        db,
-        operation,
-        errorMessage,
-        permanentlyFailed,
-      );
-    }
-
-    return {
-      success: false,
-      operationId: operation.id,
-      entityType: operation.entity_type,
-      entityId: operation.entity_id,
-      error: errorMessage,
-    };
-  }
-}
-
-/**
- * Processes all currently eligible queue operations.
- */
-
-export async function processSyncQueue(): Promise<SyncResult> {
-  const db = await getTaskDatabase();
-  const networkState = await NetInfo.fetch();
-
-  const isOnline =
-    networkState.isConnected === true &&
-    networkState.isInternetReachable !== false;
-
-  if (!isOnline) {
-    console.log(
-      "[SyncProcessor] Device is offline. Keeping operations in the queue.",
-    );
-
-    return {
-      total: 0,
-      successful: 0,
-      failed: 0,
-      skipped: 0,
-    };
-  }
-  const startedAt = Date.now();
-
-  // Read the locally persisted session. The network listener is started only
-  // after AuthProvider restores authentication, but this guard also protects
-  // against logout or an early listener event.
-  const {
-    data: { session },
-    error: authError,
-  } = await supabase.auth.getSession();
-
-  const result: SyncResult = {
-    total: 0,
-    successful: 0,
-    failed: 0,
-    skipped: 0,
-  };
-
-  if (authError || !session?.user) {
-    console.log(
-      "[SyncProcessor] Skipping synchronization: no authenticated session.",
-    );
-
-    return result;
-  }
-
-  const user = session.user;
-
-  await recoverStuckOperations(db);
-
-  const eligibleCount = await getEligibleOperationCount(db, user.id);
-  logSyncStarted(eligibleCount);
-
-  // Continue until no more immediately eligible operations exist.
-  while (true) {
-    const operations = await getEligibleOperations(db, user.id, BATCH_SIZE);
-
-    if (operations.length === 0) {
-      break;
-    }
-
-    for (const operation of operations) {
-      result.total += 1;
-
-      const operationResult = await processOneOperation(db, operation);
-
-      if (operationResult.success) {
-        result.successful += 1;
-      } else {
-        result.failed += 1;
-      }
-    }
-  }
-
-  logSyncCompleted(
-    result.successful,
-    result.failed,
-    result.skipped,
-    Date.now() - startedAt,
-  );
-
-  return result;
 }

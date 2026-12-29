@@ -1,7 +1,17 @@
 import type { ConflictEntityType, MergeResult } from "./conflict.types";
 
 export const EDITABLE_FIELDS: Record<ConflictEntityType, readonly string[]> = {
-  task: ["title", "description", "priority", "status", "category", "due_date", "reminder_at", "estimated_hours", "completed_at"],
+  task: [
+    "title",
+    "description",
+    "priority",
+    "status",
+    "category",
+    "due_date",
+    "reminder_at",
+    "estimated_hours",
+    "completed_at",
+  ],
   subtask: ["title", "is_completed"],
   comment: ["content"],
 };

@@ -11,10 +11,15 @@ import useTaskUpdate from "../../../../features/tasks/hooks/useTaskUpdate";
 
 import { getTaskDetailsLocally } from "../../../../features/tasks/repositories/taskLocalRepository";
 
+import type { ThemeColors } from "../../../../constant/themes";
+import { useTheme } from "../../../../context/ThemeContext";
 import useCurrentUserId from "../../../../hooks/useCurrentUserId";
 
 const EditTask = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
+
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
 
   const currentUserId = useCurrentUserId();
   const updateTask = useTaskUpdate();
@@ -42,6 +47,7 @@ const EditTask = () => {
     },
   });
 
+  // Save task
   const handleSave = async (formData: TaskFormData) => {
     try {
       await updateTask.mutateAsync({
@@ -61,18 +67,21 @@ const EditTask = () => {
     }
   };
 
+  // Loading
   if (!currentUserId || isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#D54215" />
+        <ActivityIndicator size="large" color={theme.primary} />
+        <Text style={styles.loadingText}>Loading task...</Text>
       </View>
     );
   }
 
+  // Error
   if (isError || !data) {
     return (
       <View style={styles.center}>
-        <Ionicons name="alert-circle-outline" size={40} color="#DC2626" />
+        <Ionicons name="alert-circle-outline" size={40} color={theme.error} />
 
         <Text style={styles.errorText}>Unable to load this task.</Text>
 
@@ -99,31 +108,44 @@ const EditTask = () => {
 
 export default EditTask;
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingTop: 60,
-    paddingHorizontal: 16,
-  },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-  },
-  heading: {
-    fontSize: 22,
-    fontWeight: "700",
-    color: "#34383B",
-    marginBottom: 20,
-  },
-  errorText: {
-    color: "#DC2626",
-    fontSize: 15,
-  },
-  backText: {
-    color: "#5B63B7",
-    fontWeight: "600",
-    padding: 10,
-  },
-});
+// Theme-aware styles
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      paddingTop: 60,
+      paddingHorizontal: 16,
+      backgroundColor: theme.background,
+    },
+
+    center: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 12,
+      backgroundColor: theme.background,
+    },
+
+    heading: {
+      fontSize: 22,
+      fontWeight: "700",
+      color: theme.text,
+      marginBottom: 20,
+    },
+
+    loadingText: {
+      fontSize: 14,
+      color: theme.textMuted,
+    },
+
+    errorText: {
+      color: theme.error,
+      fontSize: 15,
+    },
+
+    backText: {
+      color: theme.primary,
+      fontWeight: "600",
+      padding: 10,
+    },
+  });
