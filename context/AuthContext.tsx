@@ -1,6 +1,7 @@
 import type { Session } from "@supabase/supabase-js";
 import React, { createContext, useContext, useEffect, useState } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { startSyncNetworkListener } from "../features/tasks/sync/syncNetworkListener";
 import { pullRemoteData } from "../features/tasks/sync/syncPull";
 import { startSyncRealtimeListener } from "../features/tasks/sync/syncRealtimeListener";
@@ -20,6 +21,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [authInitialized, setAuthInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+
+  const queryClient = useQueryClient();
 
   // Restore the persisted Supabase session and listen for login/logout events.
   useEffect(() => {
@@ -91,7 +94,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         // Subscribe first so changes made during the initial pull are not missed.
         console.log("[AUTH] Starting Supabase Realtime listener.");
-        stopRealtimeListener = startSyncRealtimeListener(userId ?? "");
+        stopRealtimeListener = startSyncRealtimeListener(userId ?? "", () => {
+          console.log("[Realtime] Refreshing task queries.");
+
+          void queryClient.invalidateQueries({
+            queryKey: ["tasks"],
+          });
+        });
 
         console.log("[SYNC][PULL] Initial pull started", { userId });
 
