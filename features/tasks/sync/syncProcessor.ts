@@ -188,7 +188,10 @@ async function createRemoteEntity(
     case "activity": {
       const { error } = await supabase
         .from("task_activity")
-        .upsert(remotePayload, { onConflict: "id" });
+        .upsert(remotePayload, {
+          onConflict: "id",
+          ignoreDuplicates: true,
+        });
 
       if (error) throw error;
       return null;

@@ -67,6 +67,7 @@ export default function ConflictDetailScreen({
         "Could not save resolution",
         error instanceof Error ? error.message : String(error),
       );
+      console.error("Conflict resolve failed", error);
     }
   };
 

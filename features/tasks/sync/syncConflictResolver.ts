@@ -1,6 +1,7 @@
 import * as Crypto from "expo-crypto";
 import * as SQLite from "expo-sqlite";
 import type { SyncEntityType } from "./sync.types";
+import { emitSyncConflictChanged } from "./syncConflictEvents";
 import { logConflictDetected, logConflictResolved } from "./syncLogger";
 
 export type ConflictResolutionStrategy =
@@ -11,11 +12,9 @@ export type ConflictResolutionStrategy =
 export interface SyncConflict {
   entityType: SyncEntityType;
   entityId: string;
-
   localVersion: number;
   serverVersion: number;
   baseVersion: number;
-
   localData: Record<string, unknown>;
   serverData: Record<string, unknown>;
 }
@@ -27,12 +26,6 @@ export interface ConflictResolutionResult {
   message: string;
 }
 
-/**
- * Checks whether a local record conflicts with the server record.
- *
- * A conflict exists when the server version has changed
- * since the local operation was created.
- */
 export function hasConflict(
   baseVersion: number,
   serverVersion: number,
@@ -40,9 +33,6 @@ export function hasConflict(
   return serverVersion !== baseVersion;
 }
 
-/**
- * Resolves a synchronization conflict using the selected strategy.
- */
 export function resolveConflict(
   conflict: SyncConflict,
   strategy: ConflictResolutionStrategy,
@@ -50,13 +40,10 @@ export function resolveConflict(
   switch (strategy) {
     case "LOCAL_WINS":
       return resolveLocalWins(conflict);
-
     case "SERVER_WINS":
       return resolveServerWins(conflict);
-
     case "MANUAL":
       return resolveManual(conflict);
-
     default:
       return {
         strategy,
@@ -67,9 +54,6 @@ export function resolveConflict(
   }
 }
 
-/**
- * Keeps the local data and prepares it for another server update.
- */
 function resolveLocalWins(conflict: SyncConflict): ConflictResolutionResult {
   return {
     strategy: "LOCAL_WINS",
@@ -79,9 +63,6 @@ function resolveLocalWins(conflict: SyncConflict): ConflictResolutionResult {
   };
 }
 
-/**
- * Keeps the latest server data.
- */
 function resolveServerWins(conflict: SyncConflict): ConflictResolutionResult {
   return {
     strategy: "SERVER_WINS",
@@ -91,10 +72,6 @@ function resolveServerWins(conflict: SyncConflict): ConflictResolutionResult {
   };
 }
 
-/**
- * Does not automatically choose either version.
- * The application must ask the user to resolve the conflict.
- */
 function resolveManual(conflict: SyncConflict): ConflictResolutionResult {
   return {
     strategy: "MANUAL",
@@ -104,9 +81,6 @@ function resolveManual(conflict: SyncConflict): ConflictResolutionResult {
   };
 }
 
-/**
- * Creates a conflict object from local and server records.
- */
 export function createSyncConflict(
   entityType: SyncEntityType,
   entityId: string,
@@ -176,6 +150,7 @@ export async function updateOpenConflictLocalSnapshot(
 
   const base = JSON.parse(existing.base_payload) as Record<string, unknown>;
   const server = JSON.parse(existing.server_payload) as Record<string, unknown>;
+
   const fields =
     params.entityType === "task"
       ? [
@@ -195,17 +170,19 @@ export async function updateOpenConflictLocalSnapshot(
 
   const equal = (left: unknown, right: unknown) =>
     JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+
   const conflictingFields = fields.filter(
     (field) =>
       !equal(base[field], params.localPayload[field]) &&
       !equal(base[field], server[field]),
   );
+
   const localVersion =
     typeof params.localPayload.local_version === "number"
       ? params.localPayload.local_version
       : 0;
 
-  await db.runAsync(
+  const result = await db.runAsync(
     `UPDATE sync_conflicts
      SET local_payload = ?,
          local_version = ?,
@@ -217,7 +194,15 @@ export async function updateOpenConflictLocalSnapshot(
     existing.id,
   );
 
-  return true;
+  if (result.changes > 0) {
+    emitSyncConflictChanged({
+      entityType: params.entityType,
+      entityId: params.entityId,
+      userId: params.userId,
+    });
+  }
+
+  return result.changes > 0;
 }
 
 export async function saveSyncConflict(
@@ -226,8 +211,6 @@ export async function saveSyncConflict(
 ): Promise<void> {
   const now = new Date().toISOString();
 
-  // Keep one active conflict per entity. Repeated failed attempts refresh the
-  // latest local/server snapshots without losing the original base snapshot.
   const existing = await db.getFirstAsync<{ id: string }>(
     `SELECT id
      FROM sync_conflicts
@@ -243,7 +226,7 @@ export async function saveSyncConflict(
   );
 
   if (existing) {
-    await db.runAsync(
+    const result = await db.runAsync(
       `UPDATE sync_conflicts
        SET local_version = ?,
            server_version = ?,
@@ -258,12 +241,22 @@ export async function saveSyncConflict(
       JSON.stringify(conflict.conflictingFields),
       existing.id,
     );
-    logConflictDetected(
-      conflict.entityType,
-      conflict.entityId,
-      conflict.baseVersion,
-      conflict.serverVersion,
-    );
+
+    if (result.changes > 0) {
+      logConflictDetected(
+        conflict.entityType,
+        conflict.entityId,
+        conflict.baseVersion,
+        conflict.serverVersion,
+      );
+
+      emitSyncConflictChanged({
+        entityType: conflict.entityType,
+        entityId: conflict.entityId,
+        userId: conflict.userId,
+      });
+    }
+
     return;
   }
 
@@ -303,6 +296,12 @@ export async function saveSyncConflict(
     conflict.baseVersion,
     conflict.serverVersion,
   );
+
+  emitSyncConflictChanged({
+    entityType: conflict.entityType,
+    entityId: conflict.entityId,
+    userId: conflict.userId,
+  });
 }
 
 export async function markSyncConflictResolved(
@@ -313,15 +312,25 @@ export async function markSyncConflictResolved(
   entityType: "task" | "subtask" | "comment",
   entityId: string,
 ): Promise<void> {
+  const conflict = await db.getFirstAsync<{ user_id: string }>(
+    `SELECT user_id
+     FROM sync_conflicts
+     WHERE id = ? AND status = 'OPEN'`,
+    conflictId,
+  );
+
+  if (!conflict) {
+    throw new Error("Conflict was not found or has already been resolved.");
+  }
+
   const status =
     strategy === "LOCAL_WINS" ? "RESOLVED_LOCAL" : "RESOLVED_SERVER";
 
   const result = await db.runAsync(
     `UPDATE sync_conflicts
-     SET
-       status = ?,
-       resolution_payload = ?,
-       resolved_at = ?
+     SET status = ?,
+         resolution_payload = ?,
+         resolved_at = ?
      WHERE id = ?
        AND status = 'OPEN'`,
     status,
@@ -335,6 +344,12 @@ export async function markSyncConflictResolved(
   }
 
   logConflictResolved(entityType, entityId, strategy);
+
+  emitSyncConflictChanged({
+    entityType,
+    entityId,
+    userId: conflict.user_id,
+  });
 }
 
 interface StoredSyncConflict {
@@ -347,23 +362,21 @@ interface StoredSyncConflict {
   server_payload: string;
 }
 
-/**
- * Applies a conflict choice to SQLite and the durable outbox atomically.
- *
- * LOCAL_WINS and MANUAL rebase the next UPDATE on the server version captured
- * in the conflict. SERVER_WINS replaces editable local fields with the server
- * snapshot and leaves no pending UPDATE for this entity.
- */
+interface ResolvedEntity {
+  entityType: "task" | "subtask" | "comment";
+  entityId: string;
+  userId: string;
+}
+
 export async function applySyncConflictResolution(
   db: SQLite.SQLiteDatabase,
   conflictId: string,
   strategy: Exclude<ConflictResolutionStrategy, "MANUAL"> | "MANUAL",
   mergedPayload?: Record<string, unknown>,
 ): Promise<void> {
-  let resolvedEntity: {
-    entityType: "task" | "subtask" | "comment";
-    entityId: string;
-  } | null = null;
+  // Store the result of the transaction here.
+  // The explicit type prevents TypeScript from inferring `never`.
+  let resolvedEntity: ResolvedEntity | undefined;
 
   await db.withTransactionAsync(async () => {
     const conflict = await db.getFirstAsync<StoredSyncConflict>(
@@ -380,6 +393,7 @@ export async function applySyncConflictResolution(
 
     const parseObject = (value: string, label: string) => {
       const parsed: unknown = JSON.parse(value);
+
       if (
         typeof parsed !== "object" ||
         parsed === null ||
@@ -387,6 +401,7 @@ export async function applySyncConflictResolution(
       ) {
         throw new Error(`Invalid ${label} in synchronization conflict.`);
       }
+
       return parsed as Record<string, unknown>;
     };
 
@@ -395,6 +410,7 @@ export async function applySyncConflictResolution(
       conflict.server_payload,
       "server payload",
     );
+
     let chosenPayload =
       strategy === "SERVER_WINS"
         ? serverPayload
@@ -411,6 +427,7 @@ export async function applySyncConflictResolution(
         typeof localPayload.local_version === "number"
           ? localPayload.local_version
           : 0;
+
       chosenPayload = {
         ...chosenPayload,
         local_version: previousLocalVersion + 1,
@@ -443,7 +460,11 @@ export async function applySyncConflictResolution(
           : ["content"];
 
     const fields = editableFields.filter((field) => field in chosenPayload);
-    if ("updated_at" in chosenPayload) fields.push("updated_at");
+
+    if ("updated_at" in chosenPayload) {
+      fields.push("updated_at");
+    }
+
     if (fields.length === 0) {
       throw new Error(
         "The selected conflict resolution contains no editable fields.",
@@ -451,6 +472,7 @@ export async function applySyncConflictResolution(
     }
 
     const assignments = fields.map((field) => `${field} = ?`);
+
     const values = fields.map(
       (field) => chosenPayload[field] as string | number | null | boolean,
     );
@@ -462,20 +484,25 @@ export async function applySyncConflictResolution(
         "last_sync_error = NULL",
         "local_version = local_version + 1",
       );
+
       values.push(conflict.server_version);
+
       const entityUpdate = await db.runAsync(
-        `UPDATE ${table} SET ${assignments.join(", ")} WHERE id = ? AND ${conflict.entity_type === "comment" ? "user_id = ?" : "1 = 1"}`,
+        `UPDATE ${table}
+         SET ${assignments.join(", ")}
+         WHERE id = ?
+         AND ${conflict.entity_type === "comment" ? "user_id = ?" : "1 = 1"}`,
         ...values,
         conflict.entity_id,
         ...(conflict.entity_type === "comment" ? [conflict.user_id] : []),
       );
+
       if (entityUpdate.changes !== 1) {
         throw new Error(
           "Local entity was not found while applying SERVER_WINS.",
         );
       }
 
-      // Any queued updates are now obsolete because the server snapshot won.
       await db.runAsync(
         `UPDATE sync_queue
          SET status = 'FAILED',
@@ -494,23 +521,29 @@ export async function applySyncConflictResolution(
         conflict.user_id,
       );
     } else {
-      // Keep local/merged values and rebase one UPDATE on the current server row.
       if (strategy === "MANUAL") {
         assignments.push("local_version = ?");
         values.push(chosenPayload.local_version as number);
       }
+
       assignments.push(
         "server_version = ?",
         "sync_status = 'pending'",
         "last_sync_error = NULL",
       );
+
       values.push(conflict.server_version);
+
       const entityUpdate = await db.runAsync(
-        `UPDATE ${table} SET ${assignments.join(", ")} WHERE id = ? AND ${conflict.entity_type === "comment" ? "user_id = ?" : "1 = 1"}`,
+        `UPDATE ${table}
+         SET ${assignments.join(", ")}
+         WHERE id = ?
+         AND ${conflict.entity_type === "comment" ? "user_id = ?" : "1 = 1"}`,
         ...values,
         conflict.entity_id,
         ...(conflict.entity_type === "comment" ? [conflict.user_id] : []),
       );
+
       if (entityUpdate.changes !== 1) {
         throw new Error(
           "Local entity was not found while applying conflict resolution.",
@@ -520,7 +553,6 @@ export async function applySyncConflictResolution(
       const queuePayload = JSON.stringify(chosenPayload);
       const basePayload = JSON.stringify(serverPayload);
 
-      // Retire every stale queued UPDATE, then re-arm exactly one operation.
       await db.runAsync(
         `UPDATE sync_queue
          SET status = 'FAILED',
@@ -576,6 +608,7 @@ export async function applySyncConflictResolution(
         );
       } else {
         const now = new Date().toISOString();
+
         await db.runAsync(
           `INSERT INTO sync_queue (
             id, entity_type, entity_id, user_id, operation, payload,
@@ -620,22 +653,22 @@ export async function applySyncConflictResolution(
       throw new Error("Conflict could not be marked as resolved.");
     }
 
+    // Assign the actual conflict details inside the transaction.
     resolvedEntity = {
       entityType: conflict.entity_type,
       entityId: conflict.entity_id,
+      userId: conflict.user_id,
     };
   });
 
-  const committedEntity = resolvedEntity as {
-    entityType: "task" | "subtask" | "comment";
-    entityId: string;
-  } | null;
-
-  if (committedEntity) {
+  // Emit only after the transaction has committed.
+  if (resolvedEntity) {
     logConflictResolved(
-      committedEntity.entityType,
-      committedEntity.entityId,
+      resolvedEntity.entityType,
+      resolvedEntity.entityId,
       strategy,
     );
+
+    emitSyncConflictChanged(resolvedEntity);
   }
 }

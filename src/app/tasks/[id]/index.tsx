@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
-
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -12,13 +11,19 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { subscribeSyncConflictChanged } from "../../../../features/tasks/sync/syncConflictEvents";
 
 import type { ThemeColors } from "../../../../constant/themes";
 import { useTheme } from "../../../../context/ThemeContext";
+import { getTaskDatabase } from "../../../../features/tasks/database/taskDatabase";
 import useTaskDelete from "../../../../features/tasks/hooks/useTaskDelete";
 import useTaskDetails from "../../../../features/tasks/hooks/useTaskDetail";
 import type { TaskStatus } from "../../../../features/tasks/types/task.types";
 import useCurrentUserId from "../../../../hooks/useCurrentUserId";
+
+// --------------------------------------------------
+// Types
+// --------------------------------------------------
 
 const STATUS_OPTIONS: {
   label: string;
@@ -46,6 +51,31 @@ interface ActivityDescription {
   title?: string;
 }
 
+interface SyncConflict {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  user_id: string;
+  base_version: number;
+  local_version: number;
+  server_version: number;
+  base_payload: string;
+  local_payload: string;
+  server_payload: string;
+  conflicting_fields: string;
+  status: string;
+  resolution_payload: string | null;
+  created_at: string;
+}
+
+interface ConflictPayload {
+  [key: string]: unknown;
+}
+
+// --------------------------------------------------
+// Helpers
+// --------------------------------------------------
+
 const parseActivityDescription = (
   value: string | null | undefined,
 ): ActivityDescription => {
@@ -68,10 +98,74 @@ const parseActivityDescription = (
   }
 };
 
+const parsePayload = (value: string): ConflictPayload => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+    ) {
+      return parsed as ConflictPayload;
+    }
+
+    return {};
+  } catch {
+    return {};
+  }
+};
+
+const parseConflictingFields = (value: string): string[] => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (
+      Array.isArray(parsed) &&
+      parsed.every((field) => typeof field === "string")
+    ) {
+      return parsed;
+    }
+
+    return [];
+  } catch {
+    return [];
+  }
+};
+
+const formatFieldLabel = (field: string): string => {
+  return field
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
+const formatConflictValue = (value: unknown): string => {
+  if (value === null || value === undefined || value === "") {
+    return "Not set";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return String(value).replace(/_/g, " ");
+};
+
+const formatStatus = (status: string): string => {
+  return status.replace(/_/g, " ");
+};
+
+// --------------------------------------------------
+// Main Screen
+// --------------------------------------------------
+
 const TaskDetailsScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
 
-  // Theme
   const { theme } = useTheme();
   const styles = createStyles(theme);
 
@@ -95,7 +189,72 @@ const TaskDetailsScreen = () => {
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
 
+  // Sync conflict state
+  const [conflict, setConflict] = useState<SyncConflict | null>(null);
+  const [conflictLoading, setConflictLoading] = useState(false);
+
+  // --------------------------------------------------
+  // Load open task conflict from SQLite
+  // --------------------------------------------------
+
+  const loadTaskConflict = useCallback(async () => {
+    if (!id || !currentUserId) {
+      setConflict(null);
+      setConflictLoading(false);
+      return;
+    }
+
+    setConflictLoading(true);
+
+    try {
+      const db = await getTaskDatabase();
+
+      const result = await db.getFirstAsync<SyncConflict>(
+        `SELECT *
+         FROM sync_conflicts
+         WHERE entity_type = 'task'
+           AND entity_id = ?
+           AND user_id = ?
+           AND status = 'OPEN'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        id,
+        currentUserId,
+      );
+
+      setConflict(result ?? null);
+    } catch (error) {
+      console.error("LOAD TASK CONFLICT ERROR:", error);
+    } finally {
+      setConflictLoading(false);
+    }
+  }, [id, currentUserId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadTaskConflict();
+    }, [loadTaskConflict]),
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeSyncConflictChanged((event) => {
+      if (
+        event.entityType === "task" &&
+        event.entityId === id &&
+        event.userId === currentUserId
+      ) {
+        console.log("[TaskDetails] Conflict changed. Reloading...");
+        void loadTaskConflict();
+      }
+    });
+
+    return unsubscribe;
+  }, [id, currentUserId, loadTaskConflict]);
+
+  // --------------------------------------------------
   // Loading
+  // --------------------------------------------------
+
   if (isLoading) {
     return (
       <View style={styles.center}>
@@ -105,7 +264,10 @@ const TaskDetailsScreen = () => {
     );
   }
 
+  // --------------------------------------------------
   // Error
+  // --------------------------------------------------
+
   if (error || !data) {
     return (
       <View style={styles.center}>
@@ -122,7 +284,22 @@ const TaskDetailsScreen = () => {
 
   const { task, subtasks, comments, activity } = data;
 
+  // --------------------------------------------------
+  // Conflict values
+  // --------------------------------------------------
+
+  const localPayload = conflict ? parsePayload(conflict.local_payload) : {};
+
+  const serverPayload = conflict ? parsePayload(conflict.server_payload) : {};
+
+  const conflictingFields = conflict
+    ? parseConflictingFields(conflict.conflicting_fields)
+    : [];
+
+  // --------------------------------------------------
   // Delete task
+  // --------------------------------------------------
+
   const handleDeleteTask = () => {
     Alert.alert(
       "Delete task",
@@ -161,7 +338,10 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // --------------------------------------------------
   // Update task status
+  // --------------------------------------------------
+
   const handleUpdateStatus = (status: TaskStatus) => {
     if (status === task.status || updateTaskStatus.isPending) {
       return;
@@ -176,7 +356,10 @@ const TaskDetailsScreen = () => {
     });
   };
 
+  // --------------------------------------------------
   // Add subtask
+  // --------------------------------------------------
+
   const handleAddSubtask = () => {
     const trimmedTitle = subtaskText.trim();
 
@@ -197,7 +380,10 @@ const TaskDetailsScreen = () => {
     });
   };
 
+  // --------------------------------------------------
   // Toggle subtask
+  // --------------------------------------------------
+
   const handleToggleSubtask = (subtaskId: string, currentValue: boolean) => {
     toggleSubtask.mutate(
       {
@@ -214,7 +400,10 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // --------------------------------------------------
   // Add comment
+  // --------------------------------------------------
+
   const handleAddComment = () => {
     const trimmedComment = commentText.trim();
 
@@ -235,19 +424,20 @@ const TaskDetailsScreen = () => {
     });
   };
 
-  // Start editing comment
+  // --------------------------------------------------
+  // Edit comment
+  // --------------------------------------------------
+
   const handleStartEdit = (commentId: string, currentContent: string) => {
     setEditingCommentId(commentId);
     setEditingText(currentContent);
   };
 
-  // Cancel editing comment
   const handleCancelEdit = () => {
     setEditingCommentId(null);
     setEditingText("");
   };
 
-  // Save edited comment
   const handleSaveEdit = (commentId: string) => {
     const trimmedContent = editingText.trim();
 
@@ -272,7 +462,10 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // --------------------------------------------------
   // Delete comment
+  // --------------------------------------------------
+
   const handleDeleteComment = (commentId: string) => {
     Alert.alert(
       "Delete comment",
@@ -296,7 +489,10 @@ const TaskDetailsScreen = () => {
     );
   };
 
+  // --------------------------------------------------
   // Format date
+  // --------------------------------------------------
+
   const formatDate = (date: string | null | undefined) => {
     if (!date) return "Not set";
 
@@ -307,12 +503,10 @@ const TaskDetailsScreen = () => {
     return parsedDate.toLocaleString();
   };
 
-  // Format status
-  const formatStatus = (status: string) => {
-    return status.replace(/_/g, " ");
-  };
-
+  // --------------------------------------------------
   // Activity icon
+  // --------------------------------------------------
+
   const getActivityIcon = (action: string): keyof typeof Ionicons.glyphMap => {
     if (action === "status_changed") {
       return "sync-outline";
@@ -335,6 +529,10 @@ const TaskDetailsScreen = () => {
 
   const isTaskCompleted = task.status === "completed";
 
+  // --------------------------------------------------
+  // Render
+  // --------------------------------------------------
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -351,7 +549,6 @@ const TaskDetailsScreen = () => {
             style={styles.editButton}
           >
             <Ionicons name="create-outline" size={19} color={theme.primary} />
-
             <Text style={styles.editButtonText}>Edit</Text>
           </Pressable>
 
@@ -459,6 +656,110 @@ const TaskDetailsScreen = () => {
           </View>
         </View>
 
+        {/* Sync Conflict Card */}
+        {conflictLoading ? (
+          <View style={styles.conflictLoadingCard}>
+            <ActivityIndicator size="small" color={theme.primary} />
+            <Text style={styles.conflictLoadingText}>
+              Checking synchronization status...
+            </Text>
+          </View>
+        ) : conflict ? (
+          <View style={styles.conflictCard}>
+            <View style={styles.conflictHeader}>
+              <View style={styles.conflictIconContainer}>
+                <Ionicons name="alert-circle" size={22} color={theme.error} />
+              </View>
+
+              <View style={styles.conflictHeaderText}>
+                <Text style={styles.conflictTitle}>Sync conflict detected</Text>
+
+                <Text style={styles.conflictSubtitle}>
+                  Your changes have not been synchronized.
+                </Text>
+              </View>
+
+              <View style={styles.conflictBadge}>
+                <Text style={styles.conflictBadgeText}>Open</Text>
+              </View>
+            </View>
+
+            <View style={styles.conflictDivider} />
+
+            <Text style={styles.conflictDescription}>
+              This task was modified on another device or on the server. Review
+              the conflicting values before choosing which version to keep.
+            </Text>
+
+            <Text style={styles.conflictSectionTitle}>Conflicting fields</Text>
+
+            {conflictingFields.length === 0 ? (
+              <Text style={styles.conflictMutedText}>
+                Conflict details are unavailable.
+              </Text>
+            ) : (
+              conflictingFields.map((field) => (
+                <View key={field} style={styles.conflictField}>
+                  <Text style={styles.conflictFieldLabel}>
+                    {formatFieldLabel(field)}
+                  </Text>
+
+                  <View style={styles.conflictValues}>
+                    <View style={styles.conflictValueBox}>
+                      <Text style={styles.conflictValueCaption}>
+                        YOUR DEVICE
+                      </Text>
+
+                      <Text style={styles.conflictLocalValue}>
+                        {formatConflictValue(localPayload[field])}
+                      </Text>
+                    </View>
+
+                    <View style={styles.conflictValueBox}>
+                      <Text style={styles.conflictValueCaption}>SERVER</Text>
+
+                      <Text style={styles.conflictServerValue}>
+                        {formatConflictValue(serverPayload[field])}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              ))
+            )}
+
+            <View style={styles.conflictVersionRow}>
+              <Text style={styles.conflictVersionText}>
+                Local version: {conflict.local_version}
+              </Text>
+
+              <Text style={styles.conflictVersionText}>
+                Server version: {conflict.server_version}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => router.replace("/(tabs)/profile")}
+              style={styles.resolveConflictButton}
+            >
+              <Ionicons
+                name="git-compare-outline"
+                size={18}
+                color={theme.textOnPrimary}
+              />
+
+              <Text style={styles.resolveConflictButtonText}>
+                Open Sync Resolution
+              </Text>
+
+              <Ionicons
+                name="arrow-forward"
+                size={17}
+                color={theme.textOnPrimary}
+              />
+            </Pressable>
+          </View>
+        ) : null}
+
         {/* Task Information */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Task information</Text>
@@ -548,6 +849,36 @@ const TaskDetailsScreen = () => {
               </Pressable>
             ))
           )}
+
+          {/* Add Subtask */}
+          <View style={styles.addCommentContainer}>
+            <TextInput
+              value={subtaskText}
+              onChangeText={setSubtaskText}
+              style={styles.commentInput}
+              placeholder="Add a subtask..."
+              placeholderTextColor={theme.placeholder}
+            />
+
+            <Pressable
+              onPress={handleAddSubtask}
+              disabled={addSubtask.isPending || !subtaskText.trim()}
+              style={[
+                styles.sendButton,
+                (!subtaskText.trim() || addSubtask.isPending) &&
+                  styles.disabledButton,
+              ]}
+            >
+              {addSubtask.isPending ? (
+                <ActivityIndicator color={theme.textOnPrimary} />
+              ) : (
+                <>
+                  <Ionicons name="add" size={18} color={theme.textOnPrimary} />
+                  <Text style={styles.sendButtonText}>Add subtask</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
         </View>
 
         {/* Comments */}
@@ -675,7 +1006,6 @@ const TaskDetailsScreen = () => {
               ) : (
                 <>
                   <Ionicons name="send" size={17} color={theme.textOnPrimary} />
-
                   <Text style={styles.sendButtonText}>Send</Text>
                 </>
               )}
@@ -750,7 +1080,10 @@ const TaskDetailsScreen = () => {
   );
 };
 
+// --------------------------------------------------
 // Info Row
+// --------------------------------------------------
+
 interface InfoRowProps {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
@@ -811,9 +1144,10 @@ const InfoRow = ({ icon, label, value, isLast, theme }: InfoRowProps) => {
   );
 };
 
-export default TaskDetailsScreen;
-
+// --------------------------------------------------
 // Theme-aware styles
+// --------------------------------------------------
+
 const createStyles = (theme: ThemeColors) =>
   StyleSheet.create({
     container: {
@@ -1217,4 +1551,180 @@ const createStyles = (theme: ThemeColors) =>
       color: theme.textMuted,
       marginTop: 6,
     },
+
+    // Sync conflict styles
+
+    conflictLoadingCard: {
+      backgroundColor: theme.card,
+      borderRadius: 16,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: theme.border,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+    },
+
+    conflictLoadingText: {
+      color: theme.textMuted,
+      fontSize: 13,
+    },
+
+    conflictCard: {
+      backgroundColor: theme.card,
+      borderRadius: 16,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: theme.error,
+      gap: 13,
+    },
+
+    conflictHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+
+    conflictIconContainer: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: theme.pendingBackground,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    conflictHeaderText: {
+      flex: 1,
+    },
+
+    conflictTitle: {
+      color: theme.text,
+      fontSize: 15,
+      fontWeight: "700",
+    },
+
+    conflictSubtitle: {
+      color: theme.textMuted,
+      fontSize: 11,
+      marginTop: 3,
+    },
+
+    conflictBadge: {
+      backgroundColor: theme.pendingBackground,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      borderRadius: 20,
+    },
+
+    conflictBadgeText: {
+      color: theme.pendingText,
+      fontSize: 11,
+      fontWeight: "700",
+    },
+
+    conflictDivider: {
+      height: 1,
+      backgroundColor: theme.divider,
+    },
+
+    conflictDescription: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      lineHeight: 20,
+    },
+
+    conflictSectionTitle: {
+      color: theme.text,
+      fontSize: 13,
+      fontWeight: "700",
+      marginTop: 2,
+    },
+
+    conflictMutedText: {
+      color: theme.textMuted,
+      fontSize: 12,
+    },
+
+    conflictField: {
+      gap: 8,
+    },
+
+    conflictFieldLabel: {
+      color: theme.text,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+
+    conflictValues: {
+      flexDirection: "row",
+      gap: 9,
+    },
+
+    conflictValueBox: {
+      flex: 1,
+      minWidth: 0,
+      backgroundColor: theme.secondaryBackground,
+      borderRadius: 10,
+      padding: 11,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+
+    conflictValueCaption: {
+      color: theme.textMuted,
+      fontSize: 10,
+      fontWeight: "700",
+      letterSpacing: 0.5,
+      marginBottom: 6,
+    },
+
+    conflictLocalValue: {
+      color: theme.primary,
+      fontSize: 13,
+      fontWeight: "700",
+      textTransform: "capitalize",
+    },
+
+    conflictServerValue: {
+      color: theme.text,
+      fontSize: 13,
+      fontWeight: "700",
+      textTransform: "capitalize",
+    },
+
+    conflictVersionRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      flexWrap: "wrap",
+      gap: 8,
+      marginTop: 2,
+    },
+
+    conflictVersionText: {
+      color: theme.textMuted,
+      fontSize: 10,
+    },
+
+    resolveConflictButton: {
+      minHeight: 46,
+      backgroundColor: theme.primary,
+      borderRadius: 10,
+      paddingHorizontal: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 9,
+      marginTop: 3,
+    },
+
+    resolveConflictButtonText: {
+      color: theme.textOnPrimary,
+      fontSize: 13,
+      fontWeight: "700",
+      flex: 1,
+      textAlign: "center",
+    },
   });
+
+export default TaskDetailsScreen;
