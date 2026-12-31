@@ -27,6 +27,8 @@ const createId = () => Crypto.randomUUID();
 
 const getNow = () => new Date().toISOString();
 
+//IMP - Immediate sync trigger after mutation
+
 /**
  * Finds an unfinished CREATE operation for an entity.
  */

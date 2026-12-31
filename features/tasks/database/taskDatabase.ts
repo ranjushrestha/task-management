@@ -4,6 +4,7 @@ import { up as addSyncQueueBasePayload } from "../migration/002_add_sync_queue_b
 import { up as deduplicateOpenSyncConflicts } from "../migration/003_unique_open_sync_conflicts";
 import { up as addResolutionConflictId } from "../migration/004_add_resolution_conflict_id";
 import { up as enableCascadeDelete } from "../migration/005_cascade_delete";
+import { runInTransactionQueue } from "./transactionQueue";
 
 /**
  * Local-first database for tasks and their child records.
@@ -287,19 +288,23 @@ export async function getTaskDatabase(): Promise<SQLite.SQLiteDatabase> {
 
 /**
  * Run related local writes as one atomic SQLite transaction.
+ * concurrent SQLite transaction handling using a centralized transaction queue.
  */
+
 export async function withTaskTransaction<T>(
   callback: (db: SQLite.SQLiteDatabase) => Promise<T>,
 ): Promise<T> {
-  const db = await getTaskDatabase();
+  return runInTransactionQueue(async () => {
+    const db = await getTaskDatabase();
 
-  let result!: T;
+    let result!: T;
 
-  await db.withTransactionAsync(async () => {
-    result = await callback(db);
+    await db.withTransactionAsync(async () => {
+      result = await callback(db);
+    });
+
+    return result;
   });
-
-  return result;
 }
 
 /**
