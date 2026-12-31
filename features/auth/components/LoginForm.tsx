@@ -121,6 +121,7 @@ const LoginForm = () => {
               autoCorrect={false}
               onFocus={() => setFocusField("email")}
               onBlur={() => setFocusField("")}
+              testID="login-email"
             />
 
             {errors.email !== "" && (
@@ -152,6 +153,7 @@ const LoginForm = () => {
                 autoCapitalize="none"
                 onFocus={() => setFocusField("password")}
                 onBlur={() => setFocusField("")}
+                testID="login-password"
               />
 
               <Pressable
@@ -194,6 +196,7 @@ const LoginForm = () => {
             ]}
             disabled={isSubmitting}
             onPress={handleSubmit}
+            testID="login-submit"
           >
             {isSubmitting ? (
               <ActivityIndicator color="#FFFFFF" />
@@ -216,7 +219,10 @@ const LoginForm = () => {
           <View style={styles.signupContainer}>
             <Text style={styles.signupText}>Need to create an account? </Text>
 
-            <Pressable onPress={() => router.push("/(auth)/signup")}>
+            <Pressable
+              onPress={() => router.push("/(auth)/signup")}
+              testID="signup-btn"
+            >
               <Text style={styles.signupLink}>Sign up</Text>
             </Pressable>
           </View>

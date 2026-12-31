@@ -829,8 +829,18 @@ export async function processOneOperation(
   }
 
   // Claim the operation atomically through the centralized queue.
+  // const claimed = await withTaskTransaction(async (tx) => {
+  //   return markOperationProcessing(tx, operation.id);
+  // });
+
   const claimed = await withTaskTransaction(async (tx) => {
-    return markOperationProcessing(tx, operation.id);
+    if (!(await markOperationProcessing(tx, operation.id))) return null;
+
+    // Read again: the row may have changed since the batch was loaded
+    return tx.getFirstAsync<SyncQueueItem>(
+      `SELECT * FROM sync_queue WHERE id = ?`,
+      operation.id,
+    );
   });
 
   if (!claimed) {
@@ -842,6 +852,7 @@ export async function processOneOperation(
       error: "Operation could not be claimed.",
     };
   }
+  operation = claimed;
 
   logOperationStarted(
     operation.id,
