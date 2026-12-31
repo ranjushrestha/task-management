@@ -1,5 +1,6 @@
 import * as Crypto from "expo-crypto";
 import * as SQLite from "expo-sqlite";
+import { withTaskTransaction } from "../database/taskDatabase";
 import type { SyncEntityType } from "./sync.types";
 import { emitSyncConflictChanged } from "./syncConflictEvents";
 import { logConflictDetected, logConflictResolved } from "./syncLogger";
@@ -378,7 +379,7 @@ export async function applySyncConflictResolution(
   // The explicit type prevents TypeScript from inferring `never`.
   let resolvedEntity: ResolvedEntity | undefined;
 
-  await db.withTransactionAsync(async () => {
+  await withTaskTransaction(async (db) => {
     const conflict = await db.getFirstAsync<StoredSyncConflict>(
       `SELECT id, entity_type, entity_id, user_id, server_version,
               local_payload, server_payload

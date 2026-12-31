@@ -3,7 +3,7 @@ import type * as SQLite from "expo-sqlite";
 import NetInfo from "@react-native-community/netinfo";
 import * as Crypto from "expo-crypto";
 import { supabase } from "../../../lib/supabase";
-import { getTaskDatabase } from "../database/taskDatabase";
+import { getTaskDatabase, withTaskTransaction } from "../database/taskDatabase";
 
 import {
   createRemoteTask,
@@ -41,10 +41,12 @@ import {
 } from "./syncQueueRepository";
 
 import { emitSyncConflictChanged } from "./syncConflictEvents";
+
 import {
   saveSyncConflict,
   updateOpenConflictLocalSnapshot,
 } from "./syncConflictResolver";
+
 import {
   logOperationCompleted,
   logOperationFailed,
@@ -52,6 +54,7 @@ import {
   logSyncCompleted,
   logSyncStarted,
 } from "./syncLogger";
+
 import { scheduleRetry } from "./syncRetry";
 
 const BATCH_SIZE = 50;
@@ -209,8 +212,9 @@ interface RemoteVersionUpdateResult {
   version: number | null;
 }
 
-// Executes an UPDATE operation and preserves the RPC result for conflict handling.
-
+/**
+ * Executes an UPDATE operation.
+ */
 async function updateRemoteEntity(
   entityType: SyncEntityType,
   entityId: string,
@@ -265,8 +269,9 @@ async function updateRemoteEntity(
       throw new Error(`Unsupported entity type: ${entityType}`);
   }
 }
+
 /**
- * Executes a DELETE operation using the correct remote repository.
+ * Executes a DELETE operation.
  */
 async function deleteRemoteEntity(
   entityType: SyncEntityType,
@@ -310,6 +315,7 @@ async function executeRemoteOperation(
   switch (operation.operation) {
     case "CREATE": {
       const version = await createRemoteEntity(operation.entity_type, payload);
+
       return version === null
         ? null
         : { status: "success", data: null, version };
@@ -357,6 +363,8 @@ function getLocalTable(entityType: SyncEntityType): string {
 /**
  * Updates local synchronization metadata after Supabase confirms
  * the remote operation.
+ *
+ * Must be called inside an existing transaction.
  */
 async function updateLocalSyncStatus(
   db: SQLite.SQLiteDatabase,
@@ -366,6 +374,7 @@ async function updateLocalSyncStatus(
   confirmedServerData: Record<string, unknown> | null = null,
 ): Promise<void> {
   const table = getLocalTable(operation.entity_type);
+
   const payloadVersion =
     typeof payload.local_version === "number" ? payload.local_version : null;
 
@@ -382,6 +391,7 @@ async function updateLocalSyncStatus(
         operation.entity_id,
       );
     }
+
     return;
   }
 
@@ -401,7 +411,9 @@ async function updateLocalSyncStatus(
     );
 
     if (operation.operation === "CREATE") {
-      const createdRow = await db.getFirstAsync<{ server_version: number }>(
+      const createdRow = await db.getFirstAsync<{
+        server_version: number;
+      }>(
         `SELECT server_version FROM ${table} WHERE id = ?`,
         operation.entity_id,
       );
@@ -448,6 +460,7 @@ async function updateLocalSyncStatus(
         operation.id,
       );
     }
+
     return;
   }
 
@@ -464,6 +477,8 @@ async function updateLocalSyncStatus(
 
 /**
  * Records a synchronization error on the local entity.
+ *
+ * Must be called inside an existing transaction.
  */
 async function updateLocalSyncError(
   db: SQLite.SQLiteDatabase,
@@ -475,9 +490,8 @@ async function updateLocalSyncError(
 
   await db.runAsync(
     `UPDATE ${table}
-     SET
-       sync_status = ?,
-       last_sync_error = ?
+     SET sync_status = ?,
+         last_sync_error = ?
      WHERE id = ?`,
     permanentlyFailed ? "failed" : "pending",
     errorMessage,
@@ -493,9 +507,11 @@ function parseBasePayload(operation: SyncQueueItem): Record<string, unknown> {
   }
 
   const parsed: unknown = JSON.parse(operation.base_payload);
+
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new Error(`Invalid base_payload for operation ${operation.id}.`);
   }
+
   return parsed as Record<string, unknown>;
 }
 
@@ -513,10 +529,13 @@ function getEditableFields(entityType: SyncEntityType): string[] {
         "estimated_hours",
         "completed_at",
       ];
+
     case "subtask":
       return ["title", "is_completed"];
+
     case "comment":
       return ["content"];
+
     case "activity":
       return [];
   }
@@ -533,6 +552,7 @@ function isRemoteStateAlreadyApplied(
 ): boolean {
   const fields = getEditableFields(entityType);
   const changedFields = fields.filter((field) => field in localPayload);
+
   return (
     changedFields.length > 0 &&
     changedFields.every((field) =>
@@ -554,6 +574,11 @@ function findConflictingFields(
   );
 }
 
+/**
+ * Persists a version conflict.
+ *
+ * Must be called inside an existing transaction.
+ */
 async function persistVersionConflict(
   db: SQLite.SQLiteDatabase,
   operation: SyncQueueItem,
@@ -571,6 +596,7 @@ async function persistVersionConflict(
   }
 
   const basePayload = parseBasePayload(operation);
+
   const localVersion =
     typeof localPayload.local_version === "number"
       ? localPayload.local_version
@@ -595,9 +621,8 @@ async function persistVersionConflict(
     ),
   });
 
-  // server_version means the latest server version we have observed, even
-  // while the local content remains unresolved and unsynchronized.
   const table = getLocalTable(operation.entity_type);
+
   await db.runAsync(
     `UPDATE ${table}
      SET server_version = ?
@@ -629,8 +654,7 @@ function getErrorMessage(error: unknown): string {
 /**
  * Closes the conflict associated with a resolution UPDATE.
  *
- * This must run inside the same SQLite transaction that updates local
- * sync metadata and completes the queue operation.
+ * Must run inside the same transaction that completes the queue operation.
  */
 async function completeResolutionConflict(
   db: SQLite.SQLiteDatabase,
@@ -642,6 +666,7 @@ async function completeResolutionConflict(
   userId: string;
 } | null> {
   const conflictId = operation.resolution_conflict_id;
+
   if (!conflictId) return null;
 
   const conflict = await db.getFirstAsync<{
@@ -675,10 +700,13 @@ async function completeResolutionConflict(
     string,
     unknown
   >;
+
   const fields = getEditableFields(operation.entity_type);
+
   const isLocalResolution = fields.every((field) =>
     valuesEqual(payload[field], localPayload[field]),
   );
+
   const status = isLocalResolution ? "RESOLVED_LOCAL" : "RESOLVED_MERGED";
 
   const result = await db.runAsync(
@@ -725,7 +753,7 @@ export async function processOneOperation(
          AND entity_id = ?
          AND user_id = ?
          AND status = 'OPEN'
-       AND (? IS NULL OR id = ?)
+         AND (? IS NULL OR id = ?)
        LIMIT 1`,
       operation.entity_type,
       operation.entity_id,
@@ -739,17 +767,22 @@ export async function processOneOperation(
 
     if (openConflict && !isThisConflictResolution) {
       const blockedPayload = parseQueuePayload(operation);
+
       const message = `Blocked by unresolved conflict for ${operation.entity_type} ${operation.entity_id}.`;
-      await db.withTransactionAsync(async () => {
-        await updateOpenConflictLocalSnapshot(db, {
+
+      await withTaskTransaction(async (tx) => {
+        await updateOpenConflictLocalSnapshot(tx, {
           entityType: operation.entity_type as "task" | "subtask" | "comment",
           entityId: operation.entity_id,
           userId: operation.user_id,
           localPayload: blockedPayload,
         });
-        await markOperationBlockedByConflict(db, operation.id, message);
-        await updateLocalSyncError(db, operation, message, true);
+
+        await markOperationBlockedByConflict(tx, operation.id, message);
+
+        await updateLocalSyncError(tx, operation, message, true);
       });
+
       return {
         success: false,
         operationId: operation.id,
@@ -760,8 +793,6 @@ export async function processOneOperation(
     }
   }
 
-  // A resolution UPDATE must still point to the exact OPEN conflict it
-  // was created for. Never let a stale resolution operation bypass the guard.
   if (operation.resolution_conflict_id) {
     const linkedConflict = await db.getFirstAsync<{ id: string }>(
       `SELECT id
@@ -780,8 +811,13 @@ export async function processOneOperation(
 
     if (!linkedConflict) {
       const message = `Resolution conflict ${operation.resolution_conflict_id} is no longer OPEN or does not match this operation.`;
-      await markOperationBlockedByConflict(db, operation.id, message);
-      await updateLocalSyncError(db, operation, message, true);
+
+      await withTaskTransaction(async (tx) => {
+        await markOperationBlockedByConflict(tx, operation.id, message);
+
+        await updateLocalSyncError(tx, operation, message, true);
+      });
+
       return {
         success: false,
         operationId: operation.id,
@@ -792,7 +828,10 @@ export async function processOneOperation(
     }
   }
 
-  const claimed = await markOperationProcessing(db, operation.id);
+  // Claim the operation atomically through the centralized queue.
+  const claimed = await withTaskTransaction(async (tx) => {
+    return markOperationProcessing(tx, operation.id);
+  });
 
   if (!claimed) {
     return {
@@ -814,6 +853,7 @@ export async function processOneOperation(
   try {
     const payload = parseQueuePayload(operation);
 
+    // Network requests must stay outside SQLite transactions.
     const remoteResult = await executeRemoteOperation(operation, payload);
 
     if (
@@ -826,16 +866,18 @@ export async function processOneOperation(
         remoteResult.data,
       )
     ) {
-      // The previous attempt may have reached Supabase but crashed before the
-      // local queue was committed. Treat matching remote values as idempotent success.
       remoteResult.status = "success";
     } else if (remoteResult && remoteResult.status === "conflict") {
       const message = `Version conflict detected for ${operation.entity_type} ${operation.entity_id}. Review the OPEN conflict in sync_conflicts.`;
-      await db.withTransactionAsync(async () => {
-        await persistVersionConflict(db, operation, payload, remoteResult);
-        await markOperationFailed(db, operation.id, message);
-        await updateLocalSyncError(db, operation, message, true);
+
+      await withTaskTransaction(async (tx) => {
+        await persistVersionConflict(tx, operation, payload, remoteResult);
+
+        await markOperationFailed(tx, operation.id, message);
+
+        await updateLocalSyncError(tx, operation, message, true);
       });
+
       logOperationFailed(
         operation.id,
         operation.entity_type,
@@ -844,6 +886,7 @@ export async function processOneOperation(
         message,
         operation.retry_count + 1,
       );
+
       return {
         success: false,
         operationId: operation.id,
@@ -855,8 +898,13 @@ export async function processOneOperation(
 
     if (remoteResult && remoteResult.status !== "success") {
       const message = `Remote ${remoteResult.status} response for ${operation.entity_type} ${operation.entity_id}.`;
-      await markOperationFailed(db, operation.id, message);
-      await updateLocalSyncError(db, operation, message, true);
+
+      await withTaskTransaction(async (tx) => {
+        await markOperationFailed(tx, operation.id, message);
+
+        await updateLocalSyncError(tx, operation, message, true);
+      });
+
       return {
         success: false,
         operationId: operation.id,
@@ -878,9 +926,6 @@ export async function processOneOperation(
       );
     }
 
-    // Commit local version metadata and queue completion together. This closes
-    // the local crash window between updating server_version and completing
-    // the durable outbox operation.
     const resolvedConflictEvent: {
       value: {
         entityType: "task" | "subtask" | "comment";
@@ -889,9 +934,10 @@ export async function processOneOperation(
       } | null;
     } = { value: null };
 
-    await db.withTransactionAsync(async () => {
+    // Commit local metadata and queue completion atomically.
+    await withTaskTransaction(async (tx) => {
       await updateLocalSyncStatus(
-        db,
+        tx,
         operation,
         payload,
         remoteResult?.version ?? null,
@@ -899,12 +945,13 @@ export async function processOneOperation(
       );
 
       resolvedConflictEvent.value = await completeResolutionConflict(
-        db,
+        tx,
         operation,
         payload,
       );
 
-      const completed = await markOperationComplete(db, operation.id);
+      const completed = await markOperationComplete(tx, operation.id);
+
       if (!completed) {
         throw new Error(
           "Remote operation succeeded, but the local queue could not be marked completed.",
@@ -941,24 +988,25 @@ export async function processOneOperation(
       operation.retry_count + 1,
     );
 
-    // Older queued UPDATEs may predate base_payload capture. Their original
-    // snapshot cannot be reconstructed safely, so stop rather than retrying
-    // an operation that can never produce a valid conflict record.
     const missingBaseSnapshot = errorMessage.includes("Missing base_payload");
 
-    if (missingBaseSnapshot) {
-      await markOperationFailed(db, operation.id, errorMessage);
-      await updateLocalSyncError(db, operation, errorMessage, true);
-    } else {
-      await scheduleRetry(db, operation, error);
-      const permanentlyFailed = operation.retry_count + 1 >= MAX_RETRIES;
+    const permanentlyFailed =
+      missingBaseSnapshot || operation.retry_count + 1 >= MAX_RETRIES;
+
+    await withTaskTransaction(async (tx) => {
+      if (missingBaseSnapshot) {
+        await markOperationFailed(tx, operation.id, errorMessage);
+      } else {
+        await scheduleRetry(tx, operation, error);
+      }
+
       await updateLocalSyncError(
-        db,
+        tx,
         operation,
         errorMessage,
         permanentlyFailed,
       );
-    }
+    });
 
     return {
       success: false,
@@ -973,9 +1021,9 @@ export async function processOneOperation(
 /**
  * Processes all currently eligible queue operations.
  */
-
 export async function processSyncQueue(): Promise<SyncResult> {
   const db = await getTaskDatabase();
+
   const networkState = await NetInfo.fetch();
 
   const isOnline =
@@ -994,11 +1042,9 @@ export async function processSyncQueue(): Promise<SyncResult> {
       skipped: 0,
     };
   }
+
   const startedAt = Date.now();
 
-  // Read the locally persisted session. The network listener is started only
-  // after AuthProvider restores authentication, but this guard also protects
-  // against logout or an early listener event.
   const {
     data: { session },
     error: authError,
@@ -1021,12 +1067,15 @@ export async function processSyncQueue(): Promise<SyncResult> {
 
   const user = session.user;
 
-  await recoverStuckOperations(db);
+  // Recover stale PROCESSING operations atomically.
+  await withTaskTransaction(async (tx) => {
+    await recoverStuckOperations(tx);
+  });
 
   const eligibleCount = await getEligibleOperationCount(db, user.id);
+
   logSyncStarted(eligibleCount);
 
-  // Continue until no more immediately eligible operations exist.
   while (true) {
     const operations = await getEligibleOperations(db, user.id, BATCH_SIZE);
 

@@ -1,5 +1,8 @@
 import * as Crypto from "expo-crypto";
-import { getTaskDatabase } from "../../database/taskDatabase";
+import {
+  getTaskDatabase,
+  withTaskTransaction,
+} from "../../database/taskDatabase";
 import type {
   ConflictEntityType,
   ParsedSyncConflict,
@@ -95,7 +98,7 @@ export async function applyConflictResolution({
 }: ApplyConflictResolutionParams): Promise<void> {
   const db = await getTaskDatabase();
   const now = new Date().toISOString();
-  await db.withTransactionAsync(async () => {
+  await withTaskTransaction(async (db) => {
     const current = await db.getFirstAsync<{ id: string; status: string }>(
       `SELECT id, status FROM sync_conflicts WHERE id = ? AND user_id = ?`,
       conflict.id,
